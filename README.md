@@ -59,12 +59,28 @@ make emit-telemetry                                  # 3 events, every second on
 make emit-telemetry ARGS="-n 250 -status error -dup" # 3 requests, then the same events again
 ```
 
+## How events are processed
+
+The API puts one message per event on the queue. In another terminal, with `make dev` running, `make worker`
+consumes it and `make metrics ARGS="-account acct-demo-001"` prints what was stored.
+
+For each event the worker writes, in one DynamoDB transaction, a dedupe marker (`event_id`, kept 8 days: longer
+than the window in which an event is accepted), the account's bucket for the minute of `occurred_at` (totals,
+errors, latency histogram, kept 48 h after that minute) and the account's event count.
+
+- **Duplicates** (resent requests, redelivered messages) find the marker, so the whole transaction is refused and
+  nothing is counted twice.
+- **Out-of-order** events go to the minute in which they happened, not the minute they arrived, and the account's
+  last-seen time only moves forward.
+- **Failures** are retried per message: only the failed ones of a batch return to the queue, and after 3 receives
+  they move to the dead-letter queue. Messages that can never be valid are logged and dropped.
+
 ## Development
 
 ```sh
 make fmt lint test build
 make test-integration   # against the compose stack
-make e2e                # end to end: API and queue; stop `make dev` first
+make e2e                # end to end: API, queue, worker and metrics; stop `make dev` first
 ```
 
 ## License

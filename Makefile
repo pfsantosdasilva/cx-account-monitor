@@ -4,7 +4,7 @@ VERSION_PKG := github.com/pfsantosdasilva/cx-account-monitor/internal/version.Ve
 GOBIN := $(shell go env GOPATH)/bin
 export PATH := $(PATH):$(GOBIN)
 
-.PHONY: help fmt fmt-fix lint test test-integration build vuln dev emit-telemetry e2e down clean
+.PHONY: help fmt fmt-fix lint test test-integration build vuln dev worker metrics emit-telemetry e2e down clean
 
 help: ## Show targets
 	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "%-16s %s\n", $$1, $$2}'
@@ -31,6 +31,17 @@ dev: ## Start the compose stack and run the API locally
 	@envfile=.env; [ -f $$envfile ] || envfile=.env.example; \
 	unset AWS_PROFILE AWS_SESSION_TOKEN; \
 	set -a; . ./$$envfile; set +a; go run ./cmd/localsetup && go run -ldflags "-X $(VERSION_PKG)=$(VERSION)" ./cmd/api
+
+worker: ## Start the compose stack and run the queue consumer locally
+	docker compose up -d --wait
+	@envfile=.env; [ -f $$envfile ] || envfile=.env.example; \
+	unset AWS_PROFILE AWS_SESSION_TOKEN; \
+	set -a; . ./$$envfile; set +a; go run ./cmd/localsetup && go run -ldflags "-X $(VERSION_PKG)=$(VERSION)" ./cmd/worker
+
+metrics: ## Print the local metrics of an account (ARGS="-account acct-demo-001")
+	@envfile=.env; [ -f $$envfile ] || envfile=.env.example; \
+	unset AWS_PROFILE AWS_SESSION_TOKEN; \
+	set -a; . ./$$envfile; set +a; go run ./cmd/metricspeek $(ARGS)
 
 emit-telemetry: ## Send sample telemetry to the local API (ARGS="-n 10 -status error")
 	@envfile=.env; [ -f $$envfile ] || envfile=.env.example; \
