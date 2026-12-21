@@ -16,6 +16,11 @@ var (
 	dateTimePattern = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$`)
 )
 
+// maxDateTimeLen is the longest RFC 3339 value with nanoseconds and an offset,
+// e.g. 2026-12-21T10:00:00.123456789+01:00; longer fractions would let one
+// event fill a whole request.
+const maxDateTimeLen = len("2026-12-21T10:00:00.123456789+01:00")
+
 // FieldError is one invalid field of an event or request.
 type FieldError struct {
 	Field   string `json:"field"`
@@ -54,7 +59,7 @@ func (e BatchError) Error() string {
 
 // Time returns OccurredAt parsed as RFC 3339.
 func (e Event) Time() (time.Time, error) {
-	if !dateTimePattern.MatchString(e.OccurredAt) {
+	if len(e.OccurredAt) > maxDateTimeLen || !dateTimePattern.MatchString(e.OccurredAt) {
 		return time.Time{}, fmt.Errorf("not an RFC 3339 date-time: %q", e.OccurredAt)
 	}
 	return time.Parse(time.RFC3339, e.OccurredAt)

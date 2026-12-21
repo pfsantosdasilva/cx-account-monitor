@@ -6,9 +6,11 @@ import (
 )
 
 func TestLoad(t *testing.T) {
+	const token = "test-ingest-token-xxxx"
 	defaults := Config{
 		HTTPAddr: ":8080", Region: "us-east-1", TableName: "cx-account-monitor",
 		TelemetryQueueName: "cx-account-monitor-telemetry",
+		IngestToken:        token,
 	}
 	tests := []struct {
 		name    string
@@ -29,6 +31,7 @@ func TestLoad(t *testing.T) {
 				HTTPAddr: "127.0.0.1:9000", Region: "eu-west-1", TableName: "other-table",
 				DynamoDBEndpoint: "http://localhost:8000", SQSEndpoint: "http://localhost:9324",
 				TelemetryQueueName: "q", TelemetryQueueURL: "http://localhost:9324/000000000000/q",
+				IngestToken: token,
 			},
 		},
 		{name: "bad address", env: map[string]string{"HTTP_ADDR": "8080"}, wantErr: "HTTP_ADDR"},
@@ -38,10 +41,17 @@ func TestLoad(t *testing.T) {
 		{name: "bad queue url", env: map[string]string{"TELEMETRY_QUEUE_URL": "q"}, wantErr: "TELEMETRY_QUEUE_URL"},
 		{name: "bad table name", env: map[string]string{"TABLE_NAME": "a b"}, wantErr: "TABLE_NAME"},
 		{name: "bad queue name", env: map[string]string{"TELEMETRY_QUEUE_NAME": "a/b"}, wantErr: "TELEMETRY_QUEUE_NAME"},
+		{name: "missing ingest token", env: map[string]string{"INGEST_TOKEN": " "}, wantErr: "INGEST_TOKEN"},
+		{name: "short ingest token", env: map[string]string{"INGEST_TOKEN": strings.Repeat("t", 15)}, wantErr: "INGEST_TOKEN"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := Load(func(k string) string { return tt.env[k] })
+			got, err := Load(func(k string) string {
+				if v, ok := tt.env[k]; ok || k != "INGEST_TOKEN" {
+					return v
+				}
+				return token
+			})
 			if tt.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 					t.Fatalf("err = %v, want it to mention %s", err, tt.wantErr)

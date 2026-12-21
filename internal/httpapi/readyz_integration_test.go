@@ -23,6 +23,7 @@ func TestReadyzAgainstCompose(t *testing.T) {
 		return map[string]string{
 			"DYNAMODB_ENDPOINT": "http://localhost:8000",
 			"SQS_ENDPOINT":      "http://localhost:9324",
+			"INGEST_TOKEN":      "test-ingest-token-xxxx",
 		}[k]
 	})
 	if err != nil {

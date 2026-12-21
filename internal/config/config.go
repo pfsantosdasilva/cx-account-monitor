@@ -10,6 +10,8 @@ import (
 	"strings"
 )
 
+const minTokenLen = 16
+
 var (
 	regionRe    = regexp.MustCompile(`^[a-z]{2}(-[a-z]+)+-[0-9]$`)
 	tableNameRe = regexp.MustCompile(`^[A-Za-z0-9_.-]{3,255}$`)
@@ -27,6 +29,8 @@ type Config struct {
 	// up from TelemetryQueueName.
 	TelemetryQueueName string
 	TelemetryQueueURL  string
+	// IngestToken authenticates POST /v1/events. It is a secret: never log it.
+	IngestToken string
 }
 
 // Load reads the configuration using getenv (usually os.Getenv), applies
@@ -46,6 +50,7 @@ func Load(getenv func(string) string) (Config, error) {
 		TableName:          get("TABLE_NAME", "cx-account-monitor"),
 		TelemetryQueueName: get("TELEMETRY_QUEUE_NAME", "cx-account-monitor-telemetry"),
 		TelemetryQueueURL:  get("TELEMETRY_QUEUE_URL", ""),
+		IngestToken:        get("INGEST_TOKEN", ""),
 	}
 	return c, c.validate()
 }
@@ -76,6 +81,10 @@ func (c Config) validate() error {
 	}
 	if !queueNameRe.MatchString(c.TelemetryQueueName) {
 		errs = append(errs, fmt.Errorf("TELEMETRY_QUEUE_NAME %q is invalid", c.TelemetryQueueName))
+	}
+	if len(c.IngestToken) < minTokenLen {
+		// The value is a secret, so it is not part of the message.
+		errs = append(errs, fmt.Errorf("INGEST_TOKEN is required, at least %d characters", minTokenLen))
 	}
 	return errors.Join(errs...)
 }

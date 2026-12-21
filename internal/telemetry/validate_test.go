@@ -63,6 +63,7 @@ func TestEventValidate(t *testing.T) {
 		}, ""},
 		{"event id with colon", func(e *Event) { e.EventID = "tel:demo_1.a-b" }, ""},
 		{"offset and fraction", func(e *Event) { e.OccurredAt = "2026-12-21T07:05:00.5-03:00" }, ""},
+		{"nanoseconds", func(e *Event) { e.OccurredAt = "2026-12-21T07:05:00.500000000-03:00" }, ""},
 		{"edge of future", at(MaxFutureSkew), ""},
 		{"edge of age", at(-MaxAge), ""},
 
@@ -84,6 +85,7 @@ func TestEventValidate(t *testing.T) {
 		{"date only", func(e *Event) { e.OccurredAt = "2026-12-21" }, "occurred_at"},
 		{"no zone", func(e *Event) { e.OccurredAt = "2026-12-21T10:00:00" }, "occurred_at"},
 		{"one digit hour", func(e *Event) { e.OccurredAt = "2026-12-21T9:00:00Z" }, "occurred_at"},
+		{"fraction too long", func(e *Event) { e.OccurredAt = "2026-12-21T07:05:00.5000000000-03:00" }, "occurred_at"},
 		{"impossible date", func(e *Event) { e.OccurredAt = "2026-12-32T10:00:00Z" }, "occurred_at"},
 		{"too far in the future", at(MaxFutureSkew + time.Second), "occurred_at"},
 		{"too old", at(-MaxAge - time.Second), "occurred_at"},

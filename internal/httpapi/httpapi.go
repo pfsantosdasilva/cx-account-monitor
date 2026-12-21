@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/pfsantosdasilva/cx-account-monitor/internal/queue"
 	"github.com/pfsantosdasilva/cx-account-monitor/internal/version"
 )
 
@@ -26,6 +27,12 @@ type Options struct {
 	// call the dependencies on every request. Zero means 5s; negative disables.
 	ReadyTTL time.Duration
 	Logger   *slog.Logger
+
+	// Publisher queues ingested events; POST /v1/events exists only when set.
+	Publisher      queue.Publisher
+	IngestToken    string           // bearer token of POST /v1/events
+	PublishTimeout time.Duration    // default 5s
+	Now            func() time.Time // default time.Now
 }
 
 type api struct {
@@ -44,6 +51,12 @@ func New(opts Options) http.Handler {
 	if opts.ReadyTTL == 0 {
 		opts.ReadyTTL = 5 * time.Second
 	}
+	if opts.PublishTimeout <= 0 {
+		opts.PublishTimeout = 5 * time.Second
+	}
+	if opts.Now == nil {
+		opts.Now = time.Now
+	}
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
 	}
@@ -55,6 +68,10 @@ func New(opts Options) http.Handler {
 	}
 	get("/healthz", a.healthz)
 	get("/readyz", a.readyz)
+	if opts.Publisher != nil {
+		mux.HandleFunc("POST /v1/events", a.postEvents)
+		mux.HandleFunc("/v1/events", methodNotAllowed("POST"))
+	}
 	mux.HandleFunc("/", notFound)
 	return mux
 }
