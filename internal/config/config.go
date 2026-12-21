@@ -1,0 +1,81 @@
+// Package config loads service configuration from the environment.
+package config
+
+import (
+	"errors"
+	"fmt"
+	"net"
+	"net/url"
+	"regexp"
+	"strings"
+)
+
+var (
+	regionRe    = regexp.MustCompile(`^[a-z]{2}(-[a-z]+)+-[0-9]$`)
+	tableNameRe = regexp.MustCompile(`^[A-Za-z0-9_.-]{3,255}$`)
+	queueNameRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,80}$`)
+)
+
+// Config holds the runtime settings of the service.
+type Config struct {
+	HTTPAddr         string
+	Region           string
+	DynamoDBEndpoint string // empty means the real AWS endpoint
+	SQSEndpoint      string // empty means the real AWS endpoint
+	TableName        string
+	// TelemetryQueueURL, when set, is used as is; otherwise the URL is looked
+	// up from TelemetryQueueName.
+	TelemetryQueueName string
+	TelemetryQueueURL  string
+}
+
+// Load reads the configuration using getenv (usually os.Getenv), applies
+// defaults and validates the result.
+func Load(getenv func(string) string) (Config, error) {
+	get := func(key, def string) string {
+		if v := strings.TrimSpace(getenv(key)); v != "" {
+			return v
+		}
+		return def
+	}
+	c := Config{
+		HTTPAddr:           get("HTTP_ADDR", ":8080"),
+		Region:             get("AWS_REGION", "us-east-1"),
+		DynamoDBEndpoint:   get("DYNAMODB_ENDPOINT", ""),
+		SQSEndpoint:        get("SQS_ENDPOINT", ""),
+		TableName:          get("TABLE_NAME", "cx-account-monitor"),
+		TelemetryQueueName: get("TELEMETRY_QUEUE_NAME", "cx-account-monitor-telemetry"),
+		TelemetryQueueURL:  get("TELEMETRY_QUEUE_URL", ""),
+	}
+	return c, c.validate()
+}
+
+func (c Config) validate() error {
+	var errs []error
+	if _, port, err := net.SplitHostPort(c.HTTPAddr); err != nil || port == "" {
+		errs = append(errs, fmt.Errorf("HTTP_ADDR %q must be host:port", c.HTTPAddr))
+	}
+	if !regionRe.MatchString(c.Region) {
+		errs = append(errs, fmt.Errorf("AWS_REGION %q is not a valid region", c.Region))
+	}
+	for _, u := range []struct{ name, value string }{
+		{"DYNAMODB_ENDPOINT", c.DynamoDBEndpoint},
+		{"SQS_ENDPOINT", c.SQSEndpoint},
+		{"TELEMETRY_QUEUE_URL", c.TelemetryQueueURL},
+	} {
+		if u.value == "" {
+			continue
+		}
+		p, err := url.Parse(u.value)
+		if err != nil || (p.Scheme != "http" && p.Scheme != "https") || p.Host == "" {
+			errs = append(errs, fmt.Errorf("%s %q must be an http(s) URL", u.name, u.value))
+		}
+	}
+	if !tableNameRe.MatchString(c.TableName) {
+		errs = append(errs, fmt.Errorf("TABLE_NAME %q is invalid", c.TableName))
+	}
+	if !queueNameRe.MatchString(c.TelemetryQueueName) {
+		errs = append(errs, fmt.Errorf("TELEMETRY_QUEUE_NAME %q is invalid", c.TelemetryQueueName))
+	}
+	return errors.Join(errs...)
+}

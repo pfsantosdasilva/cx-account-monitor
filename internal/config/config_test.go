@@ -1,0 +1,59 @@
+package config
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestLoad(t *testing.T) {
+	defaults := Config{
+		HTTPAddr: ":8080", Region: "us-east-1", TableName: "cx-account-monitor",
+		TelemetryQueueName: "cx-account-monitor-telemetry",
+	}
+	tests := []struct {
+		name    string
+		env     map[string]string
+		want    Config
+		wantErr string // substring; empty means no error
+	}{
+		{name: "defaults", want: defaults},
+		{name: "blank values fall back to defaults", env: map[string]string{"HTTP_ADDR": "  "}, want: defaults},
+		{
+			name: "overrides",
+			env: map[string]string{
+				"HTTP_ADDR": "127.0.0.1:9000", "AWS_REGION": "eu-west-1", "TABLE_NAME": "other-table",
+				"DYNAMODB_ENDPOINT": "http://localhost:8000", "SQS_ENDPOINT": "http://localhost:9324",
+				"TELEMETRY_QUEUE_NAME": "q", "TELEMETRY_QUEUE_URL": "http://localhost:9324/000000000000/q",
+			},
+			want: Config{
+				HTTPAddr: "127.0.0.1:9000", Region: "eu-west-1", TableName: "other-table",
+				DynamoDBEndpoint: "http://localhost:8000", SQSEndpoint: "http://localhost:9324",
+				TelemetryQueueName: "q", TelemetryQueueURL: "http://localhost:9324/000000000000/q",
+			},
+		},
+		{name: "bad address", env: map[string]string{"HTTP_ADDR": "8080"}, wantErr: "HTTP_ADDR"},
+		{name: "bad region", env: map[string]string{"AWS_REGION": "nowhere"}, wantErr: "AWS_REGION"},
+		{name: "bad dynamodb endpoint", env: map[string]string{"DYNAMODB_ENDPOINT": "localhost:8000"}, wantErr: "DYNAMODB_ENDPOINT"},
+		{name: "bad sqs endpoint", env: map[string]string{"SQS_ENDPOINT": "ftp://x"}, wantErr: "SQS_ENDPOINT"},
+		{name: "bad queue url", env: map[string]string{"TELEMETRY_QUEUE_URL": "q"}, wantErr: "TELEMETRY_QUEUE_URL"},
+		{name: "bad table name", env: map[string]string{"TABLE_NAME": "a b"}, wantErr: "TABLE_NAME"},
+		{name: "bad queue name", env: map[string]string{"TELEMETRY_QUEUE_NAME": "a/b"}, wantErr: "TELEMETRY_QUEUE_NAME"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := Load(func(k string) string { return tt.env[k] })
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("err = %v, want it to mention %s", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != tt.want {
+				t.Fatalf("got %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
