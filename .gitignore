@@ -7,6 +7,8 @@ reviews/
 GLOBAL.md
 HOSTING.md
 AWS-ACCESS-PAUSED.md
+# local copy of the shared security guide (project SECURITY.md arrives with the self-test)
+SECURITY.md
 *.txt
 # secrets and build output
 .env
