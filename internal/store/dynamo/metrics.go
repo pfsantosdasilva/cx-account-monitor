@@ -22,12 +22,17 @@ import (
 //	pk=EVT#<event_id>    sk=EVT               dedupe marker
 //	pk=ACCT#<account_id> sk=MIN#<minute>      counts of one minute
 //	pk=ACCT#<account_id> sk=META              events_total, last_seen_at
+//
+// The META items alone are in the sparse index gsi1 (gsi1pk=ACCOUNTS,
+// gsi1sk=<account_id>), which lists the accounts: a silent account writes
+// nothing, so it can only be found from what it wrote before.
 const (
 	prefixEvent   = "EVT#"
 	prefixAccount = "ACCT#"
 	prefixMinute  = "MIN#"
 	skEvent       = "EVT"
 	skMeta        = "META"
+	gsiAccounts   = "ACCOUNTS" // the one partition of the account index
 
 	// dedupeTTL must outlive the window in which an event is accepted
 	// (telemetry.MaxAge, 7 days), or a resent event would be counted again.
@@ -53,6 +58,7 @@ const (
 type MetricsAPI interface {
 	TransactWriteItems(ctx context.Context, in *dynamodb.TransactWriteItemsInput, opts ...func(*dynamodb.Options)) (*dynamodb.TransactWriteItemsOutput, error)
 	UpdateItem(ctx context.Context, in *dynamodb.UpdateItemInput, opts ...func(*dynamodb.Options)) (*dynamodb.UpdateItemOutput, error)
+	GetItem(ctx context.Context, in *dynamodb.GetItemInput, opts ...func(*dynamodb.Options)) (*dynamodb.GetItemOutput, error)
 	Query(ctx context.Context, in *dynamodb.QueryInput, opts ...func(*dynamodb.Options)) (*dynamodb.QueryOutput, error)
 }
 
@@ -164,10 +170,16 @@ func (m *Metrics) transaction(e telemetry.Event, at time.Time) []types.TransactW
 			TableName: aws.String(m.table),
 			Key:       key(prefixAccount+e.AccountID, skMeta),
 			// The summary expires a while after the account's last event.
-			UpdateExpression:         aws.String("ADD events_total :one SET account_id = :account, #ttl = :ttl"),
+			// The index is KEYS_ONLY and its keys never change once set, so
+			// later updates of this item do not write to it: the index costs one
+			// write per account, not one per event.
+			UpdateExpression: aws.String("ADD events_total :one SET account_id = :account, #ttl = :ttl, " +
+				AttrGSI1PK + " = if_not_exists(" + AttrGSI1PK + ", :accounts), " +
+				AttrGSI1SK + " = if_not_exists(" + AttrGSI1SK + ", :account)"),
 			ExpressionAttributeNames: map[string]string{"#ttl": AttrTTL},
 			ExpressionAttributeValues: map[string]types.AttributeValue{
 				":one": num(1), ":account": str(e.AccountID), ":ttl": num(m.now().Add(dedupeTTL).Unix()),
+				":accounts": str(gsiAccounts),
 			},
 		}},
 	}
@@ -234,28 +246,43 @@ func (m *Metrics) Account(ctx context.Context, accountID string) (metrics.Accoun
 			sk := stringAttr(item, AttrSK)
 			switch {
 			case sk == skMeta:
-				account.EventsTotal = intAttr(item, "events_total")
-				if v := stringAttr(item, "last_seen_at"); v != "" {
-					if account.LastSeenAt, err = time.Parse(lastSeenLayout, v); err != nil {
-						return account, nil, fmt.Errorf("last_seen_at: %w", err)
-					}
+				if account, err = summaryOf(accountID, item); err != nil {
+					return account, nil, err
 				}
 			case strings.HasPrefix(sk, prefixMinute):
-				bucket := metrics.Minute{
-					AccountID: accountID,
-					Minute:    strings.TrimPrefix(sk, prefixMinute),
-					Total:     intAttr(item, "total"),
-					Errors:    intAttr(item, "errors"),
-					Latency:   make([]int, len(metrics.LatencyBoundsMS)),
-				}
-				for i := range bucket.Latency {
-					bucket.Latency[i] = intAttr(item, latencyAttr(i))
-				}
-				minutes = append(minutes, bucket)
+				minutes = append(minutes, minuteOf(accountID, item))
 			}
 		}
 	}
 	return account, minutes, nil
+}
+
+// summaryOf reads a META item; a missing item gives a zero summary.
+func summaryOf(accountID string, item map[string]types.AttributeValue) (metrics.Account, error) {
+	account := metrics.Account{AccountID: accountID, EventsTotal: intAttr(item, "events_total")}
+	if v := stringAttr(item, "last_seen_at"); v != "" {
+		at, err := time.Parse(lastSeenLayout, v)
+		if err != nil {
+			return account, fmt.Errorf("last_seen_at: %w", err)
+		}
+		account.LastSeenAt = at
+	}
+	return account, nil
+}
+
+// minuteOf reads a minute item.
+func minuteOf(accountID string, item map[string]types.AttributeValue) metrics.Minute {
+	bucket := metrics.Minute{
+		AccountID: accountID,
+		Minute:    strings.TrimPrefix(stringAttr(item, AttrSK), prefixMinute),
+		Total:     intAttr(item, "total"),
+		Errors:    intAttr(item, "errors"),
+		Latency:   make([]int, len(metrics.LatencyBoundsMS)),
+	}
+	for i := range bucket.Latency {
+		bucket.Latency[i] = intAttr(item, latencyAttr(i))
+	}
+	return bucket
 }
 
 // latencyAttr is the attribute that counts histogram bucket i: h00, h01, ...
