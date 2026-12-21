@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cx-account-monitor/contracts/events/telemetry.event.json",
+  "title": "telemetry.event",
+  "description": "One customer-account telemetry event accepted by the HTTP API.",
+  "type": "object",
+  "required": ["event_id", "account_id", "type", "status", "occurred_at"],
+  "additionalProperties": false,
+  "properties": {
+    "event_id": {"type": "string", "minLength": 1, "maxLength": 100, "pattern": "^[A-Za-z0-9._:-]+$"},
+    "account_id": {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[A-Za-z0-9._-]+$"},
+    "type": {"type": "string", "enum": ["api_call", "login"]},
+    "status": {"type": "string", "enum": ["ok", "error"]},
+    "latency_ms": {"type": "integer", "minimum": 0, "maximum": 600000},
+    "occurred_at": {"type": "string", "format": "date-time"},
+    "endpoint": {"type": "string", "maxLength": 200}
+  },
+  "if": {"required": ["type"], "properties": {"type": {"const": "api_call"}}},
+  "then": {"required": ["latency_ms"]}
+}
