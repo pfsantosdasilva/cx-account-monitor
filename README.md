@@ -19,6 +19,39 @@ curl -s localhost:8080/readyz         # table and telemetry queue are reachable
 
 Stop the API with Ctrl+C, then `make down`. Settings come from `.env` if present, otherwise `.env.example`.
 
+## Send telemetry
+
+`POST /v1/events` takes one event, or up to 100 as `{"events":[...]}` (256 KiB at most), with a bearer token
+(`INGEST_TOKEN`). Fields are defined in [the event schema](contracts/events/telemetry.event.json). `occurred_at`
+must be at most 7 days old and at most 5 minutes in the future, so this example stamps the current time (the
+[batch sample](contracts/events/samples/telemetry.batch.json) shows the same shape with fixed dates):
+
+```sh
+TOKEN=$(grep '^INGEST_TOKEN=' .env.example | cut -d= -f2-)   # use .env if you have one
+NOW=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+curl -s -X POST localhost:8080/v1/events \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"events":[
+    {"event_id":"tel-demo-0002","account_id":"acct-demo-001","type":"api_call","status":"error",
+     "latency_ms":2300,"occurred_at":"'"$NOW"'","endpoint":"/v1/payments"},
+    {"event_id":"tel-demo-0003","account_id":"acct-demo-002","type":"login","status":"ok","occurred_at":"'"$NOW"'"}
+  ]}'
+# 202 {"accepted":2}
+```
+
+| Status | `error.code` | Meaning |
+| --- | --- | --- |
+| 202 | — | Queued for processing. |
+| 400 | `invalid_json`, `invalid_request`, `invalid_events` | `details` lists bad request fields; `events` lists bad events by index. |
+| 401 | `unauthorized` | Missing or wrong token. |
+| 413 | `payload_too_large` | Body over 256 KiB. |
+| 415 | `unsupported_media_type` | `Content-Type` is not `application/json`. |
+| 503 | `unavailable` | Could not queue; retry after `Retry-After` seconds. |
+
+A request is all or nothing: if any event is invalid, none are accepted. After a 503 some events may already be
+queued; send the whole request again with the same `event_id`s, because processing is deduplicated on
+`event_id`.
+
 ## Development
 
 ```sh

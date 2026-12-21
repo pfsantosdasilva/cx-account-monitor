@@ -17,6 +17,7 @@ import (
 	"github.com/pfsantosdasilva/cx-account-monitor/internal/config"
 	"github.com/pfsantosdasilva/cx-account-monitor/internal/httpapi"
 	"github.com/pfsantosdasilva/cx-account-monitor/internal/lambdahttp"
+	"github.com/pfsantosdasilva/cx-account-monitor/internal/queue"
 	"github.com/pfsantosdasilva/cx-account-monitor/internal/version"
 )
 
@@ -46,7 +47,9 @@ func run(logger *slog.Logger) error {
 			awsx.DynamoDBChecker{Client: clients.DynamoDB, TableName: cfg.TableName},
 			awsx.SQSChecker{Client: clients.SQS, QueueName: cfg.TelemetryQueueName, QueueURL: cfg.TelemetryQueueURL},
 		},
-		Logger: logger,
+		Logger:      logger,
+		Publisher:   queue.NewSQS(clients.SQS, cfg.TelemetryQueueName, cfg.TelemetryQueueURL),
+		IngestToken: cfg.IngestToken,
 	}))
 
 	if os.Getenv("AWS_LAMBDA_FUNCTION_NAME") != "" {
