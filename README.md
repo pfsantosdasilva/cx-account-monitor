@@ -7,10 +7,23 @@ an incident before the customer has to complain. Incidents are announced on the 
 Service 2 of 5 of a customer-support (CX) platform. Go on AWS serverless (Lambda, API Gateway, SQS, DynamoDB,
 EventBridge), runs fully locally with Docker Compose. Work in progress.
 
+## Run locally
+
+Needs Go and Docker Compose; no AWS account. DynamoDB Local and ElasticMQ stand in for DynamoDB and SQS.
+
+```sh
+make dev                              # start the stack, create the table, serve on 127.0.0.1:8080
+curl -s localhost:8080/healthz        # process is alive
+curl -s localhost:8080/readyz         # table and telemetry queue are reachable
+```
+
+Stop the API with Ctrl+C, then `make down`. Settings come from `.env` if present, otherwise `.env.example`.
+
 ## Development
 
 ```sh
 make fmt lint test build
+make test-integration   # against the compose stack
 ```
 
 ## License
