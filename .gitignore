@@ -1,0 +1,17 @@
+# local workflow files
+CLAUDE.md
+AGENTS.md
+GUIDELINES.md
+PLAN.md
+reviews/
+GLOBAL.md
+HOSTING.md
+AWS-ACCESS-PAUSED.md
+*.txt
+# secrets and build output
+.env
+dist/
+coverage.out
+.terraform/
+*.tfstate*
+*.tfplan
