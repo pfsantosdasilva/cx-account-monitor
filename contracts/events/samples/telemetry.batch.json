@@ -1,0 +1,29 @@
+{
+  "events": [
+    {
+      "event_id": "tel-demo-0002",
+      "account_id": "acct-demo-001",
+      "type": "api_call",
+      "status": "error",
+      "latency_ms": 2300,
+      "occurred_at": "2026-12-21T10:00:05Z",
+      "endpoint": "/v1/payments"
+    },
+    {
+      "event_id": "tel-demo-0003",
+      "account_id": "acct-demo-002",
+      "type": "login",
+      "status": "ok",
+      "occurred_at": "2026-12-21T10:00:10Z"
+    },
+    {
+      "event_id": "tel-demo-0004",
+      "account_id": "acct-demo-002",
+      "type": "api_call",
+      "status": "ok",
+      "latency_ms": 85,
+      "occurred_at": "2026-12-21T10:00:15.250Z",
+      "endpoint": "/v1/orders"
+    }
+  ]
+}
