@@ -30,11 +30,24 @@ type Config struct {
 	TelemetryQueueName string
 	TelemetryQueueURL  string
 	// IngestToken authenticates POST /v1/events. It is a secret: never log it.
+	// Only LoadAPI sets it, so no other binary holds it.
 	IngestToken string
 }
 
-// Load reads the configuration using getenv (usually os.Getenv), applies
-// defaults and validates the result.
+// LoadAPI is Load plus the settings only the HTTP API needs: it requires
+// INGEST_TOKEN.
+func LoadAPI(getenv func(string) string) (Config, error) {
+	c, err := Load(getenv)
+	c.IngestToken = strings.TrimSpace(getenv("INGEST_TOKEN"))
+	if len(c.IngestToken) < minTokenLen {
+		// The value is a secret, so it is not part of the message.
+		err = errors.Join(err, fmt.Errorf("INGEST_TOKEN is required, at least %d characters", minTokenLen))
+	}
+	return c, err
+}
+
+// Load reads the settings shared by every binary using getenv (usually
+// os.Getenv), applies defaults and validates the result.
 func Load(getenv func(string) string) (Config, error) {
 	get := func(key, def string) string {
 		if v := strings.TrimSpace(getenv(key)); v != "" {
@@ -50,7 +63,6 @@ func Load(getenv func(string) string) (Config, error) {
 		TableName:          get("TABLE_NAME", "cx-account-monitor"),
 		TelemetryQueueName: get("TELEMETRY_QUEUE_NAME", "cx-account-monitor-telemetry"),
 		TelemetryQueueURL:  get("TELEMETRY_QUEUE_URL", ""),
-		IngestToken:        get("INGEST_TOKEN", ""),
 	}
 	return c, c.validate()
 }
@@ -81,10 +93,6 @@ func (c Config) validate() error {
 	}
 	if !queueNameRe.MatchString(c.TelemetryQueueName) {
 		errs = append(errs, fmt.Errorf("TELEMETRY_QUEUE_NAME %q is invalid", c.TelemetryQueueName))
-	}
-	if len(c.IngestToken) < minTokenLen {
-		// The value is a secret, so it is not part of the message.
-		errs = append(errs, fmt.Errorf("INGEST_TOKEN is required, at least %d characters", minTokenLen))
 	}
 	return errors.Join(errs...)
 }

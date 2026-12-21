@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Local end-to-end regression gate: telemetry -> API -> queue.
+# Local end-to-end regression gate: telemetry -> API -> queue -> worker -> metrics.
 # Usage: make e2e   (E2E_KEEP=1 keeps the compose stack running afterwards)
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -25,15 +25,22 @@ fi
 
 tmp="$(mktemp -d)"
 api_pid=""
+worker_pid=""
 result=FAIL
 
 cleanup() {
   local rc=$?
-  if [ -n "$api_pid" ]; then
-    kill "$api_pid" 2>/dev/null || true
-    wait "$api_pid" 2>/dev/null || true
+  local pid log
+  for pid in $api_pid $worker_pid; do
+    kill "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+  done
+  if [ $rc -ne 0 ]; then
+    for log in api worker; do
+      echo "--- $log log"
+      tail -n 15 "$tmp/$log.log" 2>/dev/null || true
+    done
   fi
-  [ $rc -eq 0 ] || { echo "--- api log"; tail -n 15 "$tmp/api.log" 2>/dev/null || true; }
   rm -rf "$tmp"
   [ "${E2E_KEEP:-}" = 1 ] || docker compose down -v >/dev/null 2>&1 || true
   echo "e2e: $result"
@@ -60,6 +67,8 @@ start_stack() {
   go build -o "$tmp/localsetup" ./cmd/localsetup
   go build -o "$tmp/api" ./cmd/api
   go build -o "$tmp/emittelemetry" ./cmd/emittelemetry
+  go build -o "$tmp/worker" ./cmd/worker
+  go build -o "$tmp/metricspeek" ./cmd/metricspeek
   "$tmp/localsetup" >/dev/null
 }
 
@@ -86,10 +95,12 @@ step_emit() {
   pass "emit 5 events (202)"
 }
 
+# Messages waiting plus messages received but not yet deleted.
 queue_depth() {
-  curl -fs --max-time 10 "${SQS_ENDPOINT%/}/000000000000/$TELEMETRY_QUEUE_NAME?Action=GetQueueAttributes&AttributeName.1=ApproximateNumberOfMessages" |
+  curl -fs --max-time 10 "${SQS_ENDPOINT%/}/000000000000/$TELEMETRY_QUEUE_NAME?Action=GetQueueAttributes&AttributeName.1=ApproximateNumberOfMessages&AttributeName.2=ApproximateNumberOfMessagesNotVisible" |
     tr -d ' \n' |
-    sed -n 's|.*<Name>ApproximateNumberOfMessages</Name><Value>\([0-9]*\)</Value>.*|\1|p'
+    grep -o '<Value>[0-9]*</Value>' |
+    awk -F'[<>]' '{sum += $3; n++} END {if (n != 2) exit 1; print sum}'
 }
 
 step_queue_depth() { # want
@@ -97,6 +108,40 @@ step_queue_depth() { # want
   depth="$(queue_depth)" || fail "queue depth: request failed"
   [ "$depth" = "$1" ] || fail "queue depth: expected $1, got '$depth'"
   pass "queue depth == $1"
+}
+
+start_worker() {
+  "$tmp/worker" >"$tmp/worker.log" 2>&1 &
+  worker_pid=$!
+}
+
+wait_queue_empty() {
+  local depth=""
+  for _ in $(seq 30); do
+    kill -0 "$worker_pid" 2>/dev/null || fail "worker exited early"
+    depth="$(queue_depth)" || fail "queue depth: request failed"
+    if [ "$depth" = 0 ]; then
+      pass "worker drained the queue"
+      return
+    fi
+    sleep 1
+  done
+  fail "queue not empty after 30s (depth $depth)"
+}
+
+step_duplicates() {
+  local account out peek total seen
+  account="acct-e2e-$(date +%s)"
+  out="$("$tmp/emittelemetry" -url "$base" -account "$account" -n 5 -dup)" || fail "emit duplicates: $out"
+  [ "$out" = $'202 {"accepted":5}\n202 {"accepted":5}' ] || fail "emit duplicates: unexpected reply: $out"
+  pass "emit 5 events twice (202, 202)"
+  wait_queue_empty
+  peek="$("$tmp/metricspeek" -account "$account")" || fail "metricspeek failed"
+  total="$(sed -n 's/.*"kind":"minute".*"total":\([0-9]*\).*/\1/p' <<<"$peek" | awk '{sum += $1} END {print sum + 0}')"
+  seen="$(sed -n 's/.*"kind":"meta".*"events_total":\([0-9]*\).*/\1/p' <<<"$peek")"
+  [ "$total" = 5 ] && [ "$seen" = 5 ] ||
+    fail "duplicates: minute totals $total, events_total $seen, want 5 and 5"
+  pass "duplicates counted once (10 messages, 5 events)"
 }
 
 step_unauthorized() {
@@ -107,7 +152,10 @@ start_stack
 start_api
 step_health
 step_emit
-step_queue_depth 5
+step_queue_depth 5 # before the worker starts, so the API's messages are all still there
+start_worker
+wait_queue_empty
+step_duplicates
 step_unauthorized
 
 result=PASS

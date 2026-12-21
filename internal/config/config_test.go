@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-func TestLoad(t *testing.T) {
+func TestLoadAPI(t *testing.T) {
 	const token = "test-ingest-token-xxxx"
 	defaults := Config{
 		HTTPAddr: ":8080", Region: "us-east-1", TableName: "cx-account-monitor",
@@ -46,7 +46,7 @@ func TestLoad(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := Load(func(k string) string {
+			got, err := LoadAPI(func(k string) string {
 				if v, ok := tt.env[k]; ok || k != "INGEST_TOKEN" {
 					return v
 				}
@@ -65,5 +65,34 @@ func TestLoad(t *testing.T) {
 				t.Fatalf("got %+v, want %+v", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestLoadDoesNotNeedIngestToken(t *testing.T) {
+	for _, token := range []string{"", "short", strings.Repeat("t", 32)} {
+		c, err := Load(func(k string) string {
+			if k == "INGEST_TOKEN" {
+				return token
+			}
+			return ""
+		})
+		if err != nil {
+			t.Fatalf("token %q: %v", token, err)
+		}
+		if c.IngestToken != "" {
+			t.Fatalf("Load kept the ingest token %q", c.IngestToken)
+		}
+	}
+}
+
+func TestLoadAPIReportsSharedAndTokenErrors(t *testing.T) {
+	_, err := LoadAPI(func(k string) string {
+		if k == "AWS_REGION" {
+			return "nowhere"
+		}
+		return ""
+	})
+	if err == nil || !strings.Contains(err.Error(), "AWS_REGION") || !strings.Contains(err.Error(), "INGEST_TOKEN") {
+		t.Fatalf("err = %v, want both problems", err)
 	}
 }
