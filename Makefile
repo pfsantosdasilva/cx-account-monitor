@@ -4,10 +4,10 @@ VERSION_PKG := github.com/pfsantosdasilva/cx-account-monitor/internal/version.Ve
 GOBIN := $(shell go env GOPATH)/bin
 export PATH := $(PATH):$(GOBIN)
 
-.PHONY: help fmt fmt-fix lint test test-integration build vuln dev down clean
+.PHONY: help fmt fmt-fix lint test test-integration build vuln dev emit-telemetry e2e down clean
 
 help: ## Show targets
-	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "%-16s %s\n", $$1, $$2}'
+	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "%-16s %s\n", $$1, $$2}'
 
 fmt: ## Fail if any file is not gofmt-formatted
 	@out="$$(gofmt -l .)"; if [ -n "$$out" ]; then echo "not formatted:"; echo "$$out"; exit 1; fi
@@ -31,6 +31,13 @@ dev: ## Start the compose stack and run the API locally
 	@envfile=.env; [ -f $$envfile ] || envfile=.env.example; \
 	unset AWS_PROFILE AWS_SESSION_TOKEN; \
 	set -a; . ./$$envfile; set +a; go run ./cmd/localsetup && go run -ldflags "-X $(VERSION_PKG)=$(VERSION)" ./cmd/api
+
+emit-telemetry: ## Send sample telemetry to the local API (ARGS="-n 10 -status error")
+	@envfile=.env; [ -f $$envfile ] || envfile=.env.example; \
+	set -a; . ./$$envfile; set +a; go run ./cmd/emittelemetry $(ARGS)
+
+e2e: ## Local end-to-end gate (starts and removes the compose stack)
+	./scripts/e2e.sh
 
 down: ## Stop the compose stack and remove volumes
 	docker compose down -v
