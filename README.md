@@ -52,11 +52,19 @@ A request is all or nothing: if any event is invalid, none are accepted. After a
 queued; send the whole request again with the same `event_id`s, because processing is deduplicated on
 `event_id`.
 
+To send fresh sample events without writing JSON, with `make dev` running:
+
+```sh
+make emit-telemetry                                  # 3 events, every second one an error
+make emit-telemetry ARGS="-n 250 -status error -dup" # 3 requests, then the same events again
+```
+
 ## Development
 
 ```sh
 make fmt lint test build
 make test-integration   # against the compose stack
+make e2e                # end to end: API and queue; stop `make dev` first
 ```
 
 ## License
