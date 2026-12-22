@@ -38,9 +38,27 @@ func (f *fakeRecorder) Record(ctx context.Context, e telemetry.Event) (bool, err
 	return false, nil
 }
 
+// fakeArchiver keeps the ids of each write.
+type fakeArchiver struct {
+	err    error
+	writes [][]string
+}
+
+func (f *fakeArchiver) Write(ctx context.Context, events []telemetry.Event) error {
+	if _, ok := ctx.Deadline(); !ok {
+		return errors.New("archive called without a timeout")
+	}
+	ids := make([]string, len(events))
+	for i, e := range events {
+		ids[i] = e.EventID
+	}
+	f.writes = append(f.writes, ids)
+	return f.err
+}
+
 func newHandler(fail map[string]error) (*Handler, *fakeRecorder) {
 	rec := &fakeRecorder{seen: map[string]bool{}, fail: fail}
-	return &Handler{Recorder: rec, Logger: slog.New(slog.DiscardHandler), Now: func() time.Time { return testNow }}, rec
+	return &Handler{Recorder: rec, Archiver: &fakeArchiver{}, Logger: slog.New(slog.DiscardHandler), Now: func() time.Time { return testNow }}, rec
 }
 
 func body(t *testing.T, id string, at time.Time) string {
@@ -87,5 +105,53 @@ func TestHandleMixedBatch(t *testing.T) {
 	}
 	if want := []string{"first", "queued", "last"}; !slices.Equal(rec.recorded, want) {
 		t.Errorf("recorded = %v, want %v", rec.recorded, want)
+	}
+}
+
+func TestHandleArchive(t *testing.T) {
+	tests := []struct {
+		name       string
+		archiveErr error
+		failed     []string
+	}{
+		{name: "written", failed: []string{"c"}},
+		{name: "fails: every valid message is retried", archiveErr: errors.New("bucket unavailable"), failed: []string{"a", "b", "c"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h, _ := newHandler(map[string]error{"down": errors.New("table unavailable")})
+			arch := &fakeArchiver{err: tt.archiveErr}
+			h.Archiver = arch
+			var ev events.SQSEvent
+			for i, b := range []string{body(t, "one", testNow), body(t, "one", testNow), body(t, "down", testNow), "not json"} {
+				ev.Records = append(ev.Records, events.SQSMessage{MessageId: string(rune('a' + i)), Body: b})
+			}
+
+			resp, err := h.Handle(context.Background(), ev)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var failed []string
+			for _, f := range resp.BatchItemFailures {
+				failed = append(failed, f.ItemIdentifier)
+			}
+			if !slices.Equal(failed, tt.failed) {
+				t.Errorf("failed = %v, want %v", failed, tt.failed)
+			}
+			// One write, with the duplicate and without the invalid message.
+			if want := []string{"one", "one", "down"}; len(arch.writes) != 1 || !slices.Equal(arch.writes[0], want) {
+				t.Errorf("writes = %v, want one of %v", arch.writes, want)
+			}
+		})
+	}
+}
+
+func TestHandleNothingToArchive(t *testing.T) {
+	h, _ := newHandler(nil)
+	arch := &fakeArchiver{}
+	h.Archiver = arch
+	ev := events.SQSEvent{Records: []events.SQSMessage{{MessageId: "a", Body: "not json"}}}
+	if _, err := h.Handle(context.Background(), ev); err != nil || len(arch.writes) != 0 {
+		t.Fatalf("err = %v, writes = %v", err, arch.writes)
 	}
 }

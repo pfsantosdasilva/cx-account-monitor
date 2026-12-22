@@ -32,6 +32,12 @@ func MinuteKey(t time.Time) string {
 	return t.UTC().Truncate(time.Minute).Format(MinuteLayout)
 }
 
+// DayLayout is the format of a day key.
+const DayLayout = "2006-01-02"
+
+// DayKey is the UTC day that t belongs to.
+func DayKey(t time.Time) string { return t.UTC().Format(DayLayout) }
+
 // Recorder adds events to the metrics of their account.
 type Recorder interface {
 	// Record counts a valid event once. duplicate is true when its event_id was

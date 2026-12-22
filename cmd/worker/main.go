@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
 
+	"github.com/pfsantosdasilva/cx-account-monitor/internal/archive"
 	"github.com/pfsantosdasilva/cx-account-monitor/internal/awsx"
 	"github.com/pfsantosdasilva/cx-account-monitor/internal/config"
 	"github.com/pfsantosdasilva/cx-account-monitor/internal/store/dynamo"
@@ -43,9 +45,18 @@ func run(logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	h := &worker.Handler{Recorder: dynamo.NewMetrics(clients.DynamoDB, cfg.TableName), Logger: logger}
+	inLambda := os.Getenv("AWS_LAMBDA_FUNCTION_NAME") != ""
+	var archiver archive.Archiver = &archive.Dir{Root: cfg.ArchiveDir}
+	switch {
+	case cfg.ArchiveBucket != "":
+		archiver = &archive.S3{Client: clients.S3, Bucket: cfg.ArchiveBucket}
+	case inLambda:
+		// A Lambda's disk does not last: fail the deploy, not every batch.
+		return errors.New("ARCHIVE_BUCKET is required on Lambda")
+	}
+	h := &worker.Handler{Recorder: dynamo.NewMetrics(clients.DynamoDB, cfg.TableName), Archiver: archiver, Logger: logger}
 
-	if os.Getenv("AWS_LAMBDA_FUNCTION_NAME") != "" {
+	if inLambda {
 		logger.Info("starting lambda", "version", version.Version)
 		lambda.StartWithOptions(h.Handle, lambda.WithContext(ctx))
 		return nil

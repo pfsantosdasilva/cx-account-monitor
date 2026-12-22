@@ -10,6 +10,7 @@ func TestLoadAPI(t *testing.T) {
 	defaults := Config{
 		HTTPAddr: ":8080", Region: "us-east-1", TableName: "cx-account-monitor",
 		TelemetryQueueName: "cx-account-monitor-telemetry",
+		ArchiveDir:         "./dist/archive",
 		IngestToken:        token,
 	}
 	tests := []struct {
@@ -26,11 +27,13 @@ func TestLoadAPI(t *testing.T) {
 				"HTTP_ADDR": "127.0.0.1:9000", "AWS_REGION": "eu-west-1", "TABLE_NAME": "other-table",
 				"DYNAMODB_ENDPOINT": "http://localhost:8000", "SQS_ENDPOINT": "http://localhost:9324",
 				"TELEMETRY_QUEUE_NAME": "q", "TELEMETRY_QUEUE_URL": "http://localhost:9324/000000000000/q",
+				"ARCHIVE_BUCKET": "test-bucket", "ARCHIVE_DIR": "/tmp/archive", "S3_ENDPOINT": "http://localhost:9000",
 			},
 			want: Config{
 				HTTPAddr: "127.0.0.1:9000", Region: "eu-west-1", TableName: "other-table",
 				DynamoDBEndpoint: "http://localhost:8000", SQSEndpoint: "http://localhost:9324",
 				TelemetryQueueName: "q", TelemetryQueueURL: "http://localhost:9324/000000000000/q",
+				ArchiveBucket: "test-bucket", ArchiveDir: "/tmp/archive", S3Endpoint: "http://localhost:9000",
 				IngestToken: token,
 			},
 		},
@@ -41,6 +44,9 @@ func TestLoadAPI(t *testing.T) {
 		{name: "bad queue url", env: map[string]string{"TELEMETRY_QUEUE_URL": "q"}, wantErr: "TELEMETRY_QUEUE_URL"},
 		{name: "bad table name", env: map[string]string{"TABLE_NAME": "a b"}, wantErr: "TABLE_NAME"},
 		{name: "bad queue name", env: map[string]string{"TELEMETRY_QUEUE_NAME": "a/b"}, wantErr: "TELEMETRY_QUEUE_NAME"},
+		{name: "bad bucket name", env: map[string]string{"ARCHIVE_BUCKET": "Bad_Bucket"}, wantErr: "ARCHIVE_BUCKET"},
+		{name: "bucket with double dot", env: map[string]string{"ARCHIVE_BUCKET": "a..b"}, wantErr: "ARCHIVE_BUCKET"},
+		{name: "bad s3 endpoint", env: map[string]string{"S3_ENDPOINT": "localhost:9000"}, wantErr: "S3_ENDPOINT"},
 		{name: "missing ingest token", env: map[string]string{"INGEST_TOKEN": " "}, wantErr: "INGEST_TOKEN"},
 		{name: "short ingest token", env: map[string]string{"INGEST_TOKEN": strings.Repeat("t", 15)}, wantErr: "INGEST_TOKEN"},
 	}

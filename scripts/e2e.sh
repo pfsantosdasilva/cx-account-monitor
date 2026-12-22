@@ -24,6 +24,8 @@ if curl -s -o /dev/null --max-time 2 "$base/healthz"; then
 fi
 
 tmp="$(mktemp -d)"
+# The archive of this run only, removed with the rest of tmp.
+export ARCHIVE_DIR="$tmp/archive" ARCHIVE_BUCKET=""
 api_pid=""
 worker_pid=""
 result=FAIL
@@ -130,8 +132,8 @@ wait_queue_empty() {
 }
 
 step_duplicates() {
-  local account out peek total seen
-  account="acct-e2e-$(date +%s)"
+  local out peek total seen
+  account="acct-e2e-$(date +%s)" # global: step_archive reads it
   out="$("$tmp/emittelemetry" -url "$base" -account "$account" -n 5 -dup)" || fail "emit duplicates: $out"
   [ "$out" = $'202 {"accepted":5}\n202 {"accepted":5}' ] || fail "emit duplicates: unexpected reply: $out"
   pass "emit 5 events twice (202, 202)"
@@ -142,6 +144,20 @@ step_duplicates() {
   [ "$total" = 5 ] && [ "$seen" = 5 ] ||
     fail "duplicates: minute totals $total, events_total $seen, want 5 and 5"
   pass "duplicates counted once (10 messages, 5 events)"
+}
+
+step_archive() {
+  local files lines ranking
+  files="$(find "$ARCHIVE_DIR" -type f -name '*.jsonl.gz' 2>/dev/null | wc -l)"
+  [ "$files" -ge 1 ] || fail "archive: no .jsonl.gz under $ARCHIVE_DIR"
+  # At least once: the 5 events and their 5 redeliveries.
+  lines="$(find "$ARCHIVE_DIR" -type f -name '*.jsonl.gz' -exec zcat {} + | grep -c "\"account_id\":\"$account\"")" ||
+    fail "archive: no events of $account"
+  [ "$lines" -ge 10 ] || fail "archive: $lines lines of $account, want at least 10"
+  pass "raw archive holds the events ($lines lines, $files files)"
+  ranking="$("$tmp/metricspeek" -top-errors 1d)" || fail "metricspeek -top-errors failed"
+  grep -q "\"account_id\":\"$account\"" <<<"$ranking" || fail "top errors: $account not listed: $ranking"
+  pass "top errors lists the account"
 }
 
 step_unauthorized() {
@@ -156,6 +172,7 @@ step_queue_depth 5 # before the worker starts, so the API's messages are all sti
 start_worker
 wait_queue_empty
 step_duplicates
+step_archive
 step_unauthorized
 
 result=PASS

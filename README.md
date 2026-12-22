@@ -66,7 +66,8 @@ consumes it and `make metrics ARGS="-account acct-demo-001"` prints what was sto
 
 For each event the worker writes, in one DynamoDB transaction, a dedupe marker (`event_id`, kept 8 days: longer
 than the window in which an event is accepted), the account's bucket for the minute of `occurred_at` (totals,
-errors, latency histogram, kept 48 h after that minute) and the account's event count.
+errors, latency histogram, kept 48 h after that minute), the account's totals for the UTC day of `occurred_at`
+and the account's event count. Then it archives the raw events of the batch.
 
 - **Duplicates** (resent requests, redelivered messages) find the marker, so the whole transaction is refused and
   nothing is counted twice.
@@ -87,6 +88,27 @@ matter, and no latency is stored per event.
 An account that goes silent writes nothing, so it cannot be noticed from new data. Each account's summary item is
 in a sparse, keys-only index (`gsi1`), written once when the account is first seen; `make metrics ARGS="-accounts"`
 lists it. An account drops out when its summary expires, 8 days after its last event.
+
+## Raw archive and analytics
+
+| What | Where | Kept | Guarantee |
+| --- | --- | --- | --- |
+| Daily totals and errors per account | DynamoDB, `ACCT#<id>` / `DAY#<yyyy-mm-dd>` | 9 days from the start of the day | exactly once |
+| Every valid raw event | `raw/dt=<yyyy-mm-dd>/hour=<HH>/<unix-nanos>-<random>.jsonl.gz` | 8 days (S3 lifecycle rule on AWS; the telemetry is synthetic simulator traffic) | at least once |
+
+The archive is gzipped JSON Lines, one event per line, one object per worker batch. Locally it is written under
+`ARCHIVE_DIR` (`./dist/archive`); with `ARCHIVE_BUCKET` set, to that S3 bucket. The date and hour in the key are
+those of processing (UTC), not of `occurred_at`. The partitions are Hive-style, so the data can be queried with
+Athena later.
+
+- **Rollups are exactly once** because they are written in the same transaction as the dedupe marker.
+- **The archive is at least once**: redelivered and resent events are written again, so consumers of the archive
+  must dedupe by `event_id`. If the archive cannot be written, the whole batch returns to the queue; the retry is
+  a duplicate for the metrics and is archived then.
+
+"Which accounts had the most errors last week" is answered from the rollups: list the accounts, then one query per
+account over its day items, without reading a single raw event. The raw archive is for ad-hoc questions that no
+rollup was built for. Try it with `make metrics ARGS="-top-errors 7d"` (today and the 6 days before).
 
 ## Development
 

@@ -1,6 +1,6 @@
 // Command metricspeek prints the stored metrics of one account, a window of
-// them (-window) or the known accounts (-accounts) as JSON lines, for local
-// debugging. It refuses to run without DYNAMODB_ENDPOINT so it can
+// them (-window), the known accounts (-accounts) or the accounts with the most
+// errors (-top-errors) as JSON lines, for local debugging. It refuses to run without DYNAMODB_ENDPOINT so it can
 // never read real AWS.
 package main
 
@@ -12,6 +12,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/pfsantosdasilva/cx-account-monitor/internal/awsx"
@@ -33,8 +35,19 @@ func run(args []string, getenv func(string) string, out io.Writer) error {
 	accountID := fs.String("account", "acct-demo-001", "account id")
 	window := fs.Duration("window", 0, "print the metrics of the last `duration` (e.g. 5m) instead of every minute")
 	accounts := fs.Bool("accounts", false, "list the known accounts")
+	topErrors := fs.String("top-errors", "", "rank the accounts by errors over the last `days` UTC days, today included (e.g. 7d)")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	var days int
+	if *topErrors != "" {
+		var err error
+		if days, err = parseDays(*topErrors); err != nil {
+			return err
+		}
+		if *window != 0 || *accounts {
+			return errors.New("-top-errors cannot be used with -window or -accounts")
+		}
 	}
 	switch {
 	case *window < 0:
@@ -57,6 +70,13 @@ func run(args []string, getenv func(string) string, out io.Writer) error {
 	}
 	store := dynamo.NewMetrics(clients.DynamoDB, cfg.TableName)
 	switch {
+	case days > 0:
+		now := time.Now().UTC()
+		ranking, err := store.TopErrors(ctx, now.AddDate(0, 0, 1-days), now, topLimit)
+		if err != nil {
+			return err
+		}
+		return writeRanking(out, ranking)
 	case *accounts:
 		ids, err := store.ListAccounts(ctx)
 		if err != nil {
@@ -80,6 +100,34 @@ func run(args []string, getenv func(string) string, out io.Writer) error {
 		return err
 	}
 	return write(out, account, minutes)
+}
+
+// topLimit is how many accounts -top-errors prints.
+const topLimit = 10
+
+// parseDays reads a number of days written as "7d".
+func parseDays(s string) (int, error) {
+	number, found := strings.CutSuffix(s, "d")
+	n, err := strconv.Atoi(number)
+	if !found || err != nil || n < 1 || n > 31 {
+		return 0, fmt.Errorf("-top-errors %q: want a number of days from 1d to 31d", s)
+	}
+	return n, nil
+}
+
+// writeRanking prints one line per account, worst first.
+func writeRanking(out io.Writer, ranking []metrics.AccountErrors) error {
+	enc := json.NewEncoder(out)
+	for i, a := range ranking {
+		if err := enc.Encode(struct {
+			Kind string `json:"kind"`
+			Rank int    `json:"rank"`
+			metrics.AccountErrors
+		}{"top_errors", i + 1, a}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // write prints one line for the account and one per minute.
