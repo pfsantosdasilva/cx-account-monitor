@@ -33,6 +33,7 @@ type options struct {
 	status  string
 	n       int
 	dup     bool
+	ago     time.Duration
 }
 
 func main() {
@@ -53,6 +54,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, out io.
 	fs.StringVar(&o.account, "account", "acct-demo-001", "account id")
 	fs.StringVar(&o.status, "status", statusMixed, "ok, error or mixed")
 	fs.BoolVar(&o.dup, "dup", false, "send the same events a second time")
+	fs.DurationVar(&o.ago, "ago", 0, "how long ago the events occurred, e.g. 2m")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -61,6 +63,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, out io.
 		return fmt.Errorf("unexpected argument %q", fs.Arg(0))
 	case o.n < 1:
 		return errors.New("-n must be at least 1")
+	case o.ago < 0 || o.ago >= telemetry.MaxAge:
+		return fmt.Errorf("-ago must be from 0 to under %s", telemetry.MaxAge)
 	case o.status != telemetry.StatusOK && o.status != telemetry.StatusError && o.status != statusMixed:
 		return fmt.Errorf("-status must be ok, error or mixed, not %q", o.status)
 	}
@@ -68,7 +72,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, out io.
 		return errors.New("INGEST_TOKEN is not set")
 	}
 	client := &http.Client{Timeout: requestTimeout}
-	return send(ctx, client, o, generate(time.Now(), o.account, o.status, o.n), out)
+	return send(ctx, client, o, generate(time.Now().Add(-o.ago), o.account, o.status, o.n), out)
 }
 
 // generate returns n API call events that occurred at now. Ids are unique

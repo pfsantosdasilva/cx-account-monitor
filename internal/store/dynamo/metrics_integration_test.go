@@ -21,6 +21,19 @@ import (
 // Requires `docker compose up -d --wait`.
 func newStore(t *testing.T) (context.Context, *dynamo.Metrics) {
 	t.Helper()
+	ctx, client, table := newTable(t)
+	return ctx, dynamo.NewMetrics(client, table)
+}
+
+func newIncidentStore(t *testing.T) (context.Context, *dynamo.Incidents) {
+	t.Helper()
+	ctx, client, table := newTable(t)
+	return ctx, dynamo.NewIncidents(client, table)
+}
+
+// newTable creates a table that lasts as long as the test.
+func newTable(t *testing.T) (context.Context, *dynamodb.Client, string) {
+	t.Helper()
 	t.Setenv("AWS_ACCESS_KEY_ID", "local")
 	t.Setenv("AWS_SECRET_ACCESS_KEY", "local")
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
@@ -36,7 +49,7 @@ func newStore(t *testing.T) (context.Context, *dynamo.Metrics) {
 	t.Cleanup(func() {
 		_, _ = clients.DynamoDB.DeleteTable(context.Background(), &dynamodb.DeleteTableInput{TableName: aws.String(table)})
 	})
-	return ctx, dynamo.NewMetrics(clients.DynamoDB, table)
+	return ctx, clients.DynamoDB, table
 }
 
 // recent is a whole minute shortly before now. Fixed past dates would not do:

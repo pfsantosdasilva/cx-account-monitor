@@ -112,8 +112,8 @@ rollup was built for. Try it with `make metrics ARGS="-top-errors 7d"` (today an
 
 ## Alert rules
 
-`internal/rules` defines when an account is in trouble and evaluates that from its metrics. Nothing runs it on a
-schedule yet. A rule set is a JSON document, `{"rules":[...]}`, of 1 to 20 rules; the built-in one is
+`internal/rules` defines when an account is in trouble and evaluates that from its metrics; the
+[evaluator](#incidents) runs it. A rule set is a JSON document, `{"rules":[...]}`, of 1 to 20 rules; the built-in one is
 [default.json](internal/rules/default.json). Parsing is strict: an unknown field, a field that does not apply to the
 type, a duplicate id or a value out of range rejects the whole document.
 
@@ -139,12 +139,40 @@ A rule is `breached`, `healthy` or `insufficient_data`. Too few events, or an ac
 | `latency-p95` | p95 above 2000 ms over 5 minutes | 20 latency samples | medium |
 | `inactivity` | silent for 15 minutes | 20 events in total | medium |
 
+## Incidents
+
+The evaluator judges every account against the rules and keeps at most one incident per account and rule. With the
+API and `make worker` running, `make evaluator` runs it once a minute (`make evaluator ARGS="-once"` runs it once).
+`cmd/evaluator` also has a Lambda handler for a one-minute schedule, but nothing is deployed, and incidents are
+only stored and logged: they are not yet announced on the event bus.
+
+| Rule result | No incident, or expired | Open | Resolved |
+| --- | --- | --- | --- |
+| `breached` | open one | keep it | ignore during the cooldown, then open a new one |
+| `healthy` | — | resolve it and start the cooldown | — |
+| `insufficient_data` | — | — | — |
+
+- **One per problem.** Opening, resolving and extending are conditional writes, so overlapping or repeated runs
+  cannot open the same incident twice.
+- **Cooldown.** An account that flaps does not get a new incident right after one was resolved.
+- **Expiry.** An incident is kept 24 h after it was opened, resolved or last confirmed. A problem that lasts is
+  extended when less than 12 h are left. An open incident that can no longer be judged (too little data) simply
+  expires; until then, the same rule opens no other incident for that account.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `ALERT_RULES` | empty | Inline JSON rule set; empty means the built-in rules. |
+| `INCIDENT_COOLDOWN` | `30m` | Go duration, from `1m` to `24h`. |
+
+**Limitation:** an account's last-seen time moves only when the worker has processed an event, so a queue backlog
+longer than the inactivity threshold can make active accounts look silent.
+
 ## Development
 
 ```sh
 make fmt lint test build
 make test-integration   # against the compose stack
-make e2e                # end to end: API, queue, worker and metrics; stop `make dev` first
+make e2e                # end to end: API, queue, worker, metrics and incidents; stop `make dev` first
 ```
 
 ## License
