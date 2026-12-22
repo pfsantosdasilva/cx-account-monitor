@@ -5,7 +5,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -17,14 +16,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pfsantosdasilva/cx-account-monitor/internal/ingest"
 	"github.com/pfsantosdasilva/cx-account-monitor/internal/telemetry"
 )
 
-const (
-	statusMixed     = "mixed"
-	requestTimeout  = 10 * time.Second
-	maxResponseBody = 64 << 10
-)
+const statusMixed = "mixed"
 
 type options struct {
 	url     string
@@ -71,7 +67,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, out io.
 	if o.token = strings.TrimSpace(getenv("INGEST_TOKEN")); o.token == "" {
 		return errors.New("INGEST_TOKEN is not set")
 	}
-	client := &http.Client{Timeout: requestTimeout}
+	client := &ingest.Client{HTTP: &http.Client{Timeout: ingest.RequestTimeout}, BaseURL: o.url, Token: o.token}
 	return send(ctx, client, o, generate(time.Now().Add(-o.ago), o.account, o.status, o.n), out)
 }
 
@@ -108,15 +104,14 @@ func generate(now time.Time, account, status string, n int) []telemetry.Event {
 
 // send posts the events in requests of at most telemetry.MaxBatchSize, twice
 // over if o.dup is set, and stops at the first request that fails.
-func send(ctx context.Context, client *http.Client, o options, events []telemetry.Event, out io.Writer) error {
+func send(ctx context.Context, client *ingest.Client, o options, events []telemetry.Event, out io.Writer) error {
 	passes := 1
 	if o.dup {
 		passes = 2
 	}
-	url := strings.TrimRight(o.url, "/") + "/v1/events"
 	for range passes {
 		for chunk := range slices.Chunk(events, telemetry.MaxBatchSize) {
-			if err := post(ctx, client, url, o.token, chunk, out); err != nil {
+			if err := post(ctx, client, chunk, out); err != nil {
 				return err
 			}
 		}
@@ -125,31 +120,16 @@ func send(ctx context.Context, client *http.Client, o options, events []telemetr
 }
 
 // post sends one request and prints its status code and response body.
-func post(ctx context.Context, client *http.Client, url, token string, events []telemetry.Event, out io.Writer) error {
-	body, err := json.Marshal(telemetry.Batch{Events: events})
-	if err != nil {
-		return fmt.Errorf("encoding events: %w", err)
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+func post(ctx context.Context, client *ingest.Client, events []telemetry.Event, out io.Writer) error {
+	reply, err := client.Post(ctx, events)
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := client.Do(req)
-	if err != nil {
+	if _, err := fmt.Fprintf(out, "%d %s\n", reply.Status, bytes.TrimSpace(reply.Body)); err != nil {
 		return err
 	}
-	defer func() { _ = resp.Body.Close() }()
-	reply, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBody))
-	if err != nil {
-		return fmt.Errorf("reading response: %w", err)
-	}
-	if _, err := fmt.Fprintf(out, "%d %s\n", resp.StatusCode, bytes.TrimSpace(reply)); err != nil {
-		return err
-	}
-	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return fmt.Errorf("request failed with status %d", resp.StatusCode)
+	if !reply.OK() {
+		return fmt.Errorf("request failed with status %d", reply.Status)
 	}
 	return nil
 }

@@ -60,6 +60,42 @@ make emit-telemetry                                  # 3 events, every second on
 make emit-telemetry ARGS="-n 250 -status error -dup" # 3 requests, then the same events again
 ```
 
+## Simulator
+
+`cmd/simulator` sends synthetic traffic of a fleet of accounts (`acct-sim-001`…) to `POST /v1/events`:
+
+| `-scenario` | Traffic | What the [default rules](#alert-rules) see |
+| --- | --- | --- |
+| `normal` (default) | Mostly fast API calls and some logins, few errors. | Nothing. |
+| `spike` | As `normal`, but in the last 5 complete minutes half of the first account's calls fail and all are slow. | `error-rate` and `latency-p95` on that account. |
+| `silent` | As `normal`, but the first account stopped 15 minutes ago. | `inactivity` on that account. |
+| `load` | As `normal`, at `-rate` events per second for `-duration`. | Nothing. |
+
+`normal`, `spike` and `silent` send the last `-minutes` complete minutes at once, so they can be evaluated right away.
+Run the evaluator within a couple of minutes: the spike soon leaves the 5-minute window, and an account that gets no
+more traffic counts as silent 15 minutes later. `normal -live` sends in real time until `-duration` ends or Ctrl+C.
+`load` keeps at most 8 requests in flight; if the API cannot keep up, it sends less than asked and reports the rate it
+achieved.
+
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `-accounts`, `-prefix` | 5, `acct-sim-` | The fleet. |
+| `-per-minute` | 10 | Events per account and minute (not `load`). |
+| `-minutes` | 10 (`silent`: 20) | Complete minutes to send. |
+| `-rate`, `-duration` | 50, 30s | `load`; `-duration` also ends `-live`. |
+| `-run` | new | Run id. Event ids derive from it, so repeating one within the same minutes is deduplicated. |
+| `-max-events` | 10000 | **Cost guard:** a run that would send more does not start, and an endless `-live` run stops there. On AWS every event costs money. |
+
+To see incidents open, with each of the first two commands in its own terminal:
+
+```sh
+make dev                                # API
+make worker                             # queue consumer
+make simulate ARGS="-scenario spike"
+make simulate ARGS="-scenario silent -prefix acct-quiet-"
+make evaluator ARGS="-once"             # once the worker has caught up
+```
+
 ## How events are processed
 
 The API puts one message per event on the queue. In another terminal, with `make dev` running, `make worker`

@@ -42,7 +42,7 @@ cleanup() {
     wait "$pid" 2>/dev/null || true
   done
   if [ $rc -ne 0 ]; then
-    for log in api worker evaluator; do
+    for log in api worker evaluator simulator-evaluator; do
       echo "--- $log log"
       tail -n 15 "$tmp/$log.log" 2>/dev/null || true
     done
@@ -73,6 +73,7 @@ start_stack() {
   go build -o "$tmp/localsetup" ./cmd/localsetup
   go build -o "$tmp/api" ./cmd/api
   go build -o "$tmp/emittelemetry" ./cmd/emittelemetry
+  go build -o "$tmp/simulator" ./cmd/simulator
   go build -o "$tmp/worker" ./cmd/worker
   go build -o "$tmp/metricspeek" ./cmd/metricspeek
   go build -o "$tmp/evaluator" ./cmd/evaluator
@@ -215,6 +216,33 @@ step_announced() { # account
   pass "the incident was announced once on the local bus"
 }
 
+# The three scenarios, each on accounts of its own: after one evaluator run only
+# the spiked and the silent account have incidents. The simulator sends whole
+# minutes that are already over, so this does not depend on when it runs.
+step_simulator() {
+  local run scenario minutes out opened got want log="$tmp/simulator-evaluator.log"
+  run="e2e$(date +%s)"
+  for scenario in normal:5 spike:10 silent:18; do
+    minutes="${scenario#*:}"
+    scenario="${scenario%:*}"
+    out="$("$tmp/simulator" -url "$base" -scenario "$scenario" -minutes "$minutes" \
+      -accounts 2 -per-minute 8 -prefix "$run-$scenario-")" || fail "simulate $scenario: $out"
+    grep -q ' failed=0 ' <<<"$out" || fail "simulate $scenario: $out"
+    pass "simulate $scenario: $out"
+  done
+  wait_queue_empty
+  "$tmp/evaluator" -once >"$log" 2>&1 || fail "evaluator run over the simulation failed"
+  # "account rule" of every incident of a simulated account.
+  opened="$(grep '"msg":"incident opened"' "$log" | grep "\"account_id\":\"$run-")" || fail "simulation: no incident"
+  got="$(sed -n 's/.*"account_id":"\([^"]*\)".*"rule_id":"\([^"]*\)".*/\1 \2/p' <<<"$opened" | LC_ALL=C sort)"
+  # A spike is slow as well as failing, so it breaches the latency rule too.
+  want="$run-silent-001 inactivity
+$run-spike-001 error-rate
+$run-spike-001 latency-p95"
+  [ "$got" = "$want" ] || fail "simulation: incidents opened: $got"
+  pass "simulation: one error-rate incident for the spike, one inactivity for the silence, none for normal traffic"
+}
+
 step_unauthorized() {
   expect_code "POST without token" 401 -X POST -H 'Content-Type: application/json' -d '{}' "$base/v1/events"
 }
@@ -229,6 +257,7 @@ wait_queue_empty
 step_duplicates
 step_archive
 step_incident
+step_simulator
 step_unauthorized
 
 result=PASS
