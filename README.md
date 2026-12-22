@@ -110,6 +110,35 @@ Athena later.
 account over its day items, without reading a single raw event. The raw archive is for ad-hoc questions that no
 rollup was built for. Try it with `make metrics ARGS="-top-errors 7d"` (today and the 6 days before).
 
+## Alert rules
+
+`internal/rules` defines when an account is in trouble and evaluates that from its metrics. Nothing runs it on a
+schedule yet. A rule set is a JSON document, `{"rules":[...]}`, of 1 to 20 rules; the built-in one is
+[default.json](internal/rules/default.json). Parsing is strict: an unknown field, a field that does not apply to the
+type, a duplicate id or a value out of range rejects the whole document.
+
+| Field | Meaning |
+| --- | --- |
+| `id` | Stable slug, `^[a-z0-9][a-z0-9-]{0,39}$`, unique. |
+| `type` | `error_rate`, `latency_p95` or `inactivity`. |
+| `threshold` | `error_rate`: fraction between 0 and 1 (`0.1` is 10%). `latency_p95`: milliseconds, below 10000. `inactivity`: whole minutes of silence, 1 to 10080. |
+| `window_minutes` | 1 to 60 complete minutes, not counting the current one. Not allowed for `inactivity`. |
+| `min_events` | At least 1: events in the window (`error_rate`), events with a latency in the window (`latency_p95`), events in the account's lifetime (`inactivity`). |
+| `severity` | `low`, `medium`, `high` or `critical`. |
+
+`error_rate` and `latency_p95` are breached strictly above the threshold, `inactivity` from the threshold on. p95 is a
+bucket upper bound, so latency thresholds work best on a bucket bound (25, 50, 100, 200, 300, 500, 750, 1000, 2000,
+5000).
+
+A rule is `breached`, `healthy` or `insufficient_data`. Too few events, or an account never seen, is
+`insufficient_data`, never `healthy`: silence does not show that a problem is over.
+
+| Default rule | Breached when | Needs | Severity |
+| --- | --- | --- | --- |
+| `error-rate` | error rate above 10% over 5 minutes | 20 events | high |
+| `latency-p95` | p95 above 2000 ms over 5 minutes | 20 latency samples | medium |
+| `inactivity` | silent for 15 minutes | 20 events in total | medium |
+
 ## Development
 
 ```sh

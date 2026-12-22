@@ -1,0 +1,7 @@
+{
+  "rules": [
+    {"id": "error-rate", "type": "error_rate", "threshold": 0.10, "window_minutes": 5, "min_events": 20, "severity": "high"},
+    {"id": "latency-p95", "type": "latency_p95", "threshold": 2000, "window_minutes": 5, "min_events": 20, "severity": "medium"},
+    {"id": "inactivity", "type": "inactivity", "threshold": 15, "min_events": 20, "severity": "medium"}
+  ]
+}
