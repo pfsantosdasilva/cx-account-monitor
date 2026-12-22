@@ -75,6 +75,19 @@ errors, latency histogram, kept 48 h after that minute) and the account's event 
 - **Failures** are retried per message: only the failed ones of a batch return to the queue, and after 3 receives
   they move to the dead-letter queue. Messages that can never be valid are logged and dropped.
 
+## Window metrics, p95 and silent accounts
+
+`make metrics ARGS="-account acct-demo-001 -window 5m"` sums the minute buckets of the last 5 minutes into the
+error rate, the p95 latency and the time since the account was last seen. p95 comes from a histogram with fixed
+buckets (25 ms to 10 s, plus one above): it is the upper bound of the bucket that holds the 95th-percentile event,
+so the error is at most that bucket's width, and a result of 10000 means 10 s or more. In exchange, a minute has a
+constant size however much traffic it saw, buckets merge by addition into any window, arrival order does not
+matter, and no latency is stored per event.
+
+An account that goes silent writes nothing, so it cannot be noticed from new data. Each account's summary item is
+in a sparse, keys-only index (`gsi1`), written once when the account is first seen; `make metrics ARGS="-accounts"`
+lists it. An account drops out when its summary expires, 8 days after its last event.
+
 ## Development
 
 ```sh
