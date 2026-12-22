@@ -18,6 +18,8 @@ github.com/aws/aws-sdk-go-v2/internal/v4a v1.5.19 h1:zcdMrup6257dWZ7NJJ3/a6e0M1u
 github.com/aws/aws-sdk-go-v2/internal/v4a v1.5.19/go.mod h1:K6c7OLSfgNbxGUsFdBXNFuzpWHiFeLSfJXLcxkDxXlA=
 github.com/aws/aws-sdk-go-v2/service/dynamodb v1.75.1 h1:Km3vqqLTPhWO51gExpGKvt+tYinmwliG3HcdzlYMgWw=
 github.com/aws/aws-sdk-go-v2/service/dynamodb v1.75.1/go.mod h1:/omLxzzkaD6Q7LnGe97ThS8uORN3A9xIt7KNMgxHiaQ=
+github.com/aws/aws-sdk-go-v2/service/eventbridge v1.56.1 h1:Jv8DL/ONJoAQsUvr0tZE37CN1wXgLQFY1lF3+jt1CdE=
+github.com/aws/aws-sdk-go-v2/service/eventbridge v1.56.1/go.mod h1:+bQiAKSrJ8PrfuYVcPCu/qRQYpz5SEF7225TM588zS4=
 github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding v1.13.31 h1:N7DGOwXDeJ5kafYVxxDS6QAHn3Oa2vIMco1tbzQrJ40=
 github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding v1.13.31/go.mod h1:2ZxgJ1HqSWB4X12KmW0aq7hySBYy6T6gJJD5FTBvTFI=
 github.com/aws/aws-sdk-go-v2/service/internal/checksum v1.11.20 h1:1Fy5YXKIaQM3cuWcOWzgsjCEcj8LDaWZsmlJYdqJ16U=

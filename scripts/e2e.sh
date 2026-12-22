@@ -28,6 +28,8 @@ tmp="$(mktemp -d)"
 export ARCHIVE_DIR="$tmp/archive" ARCHIVE_BUCKET=""
 # The built-in rules, whatever a local .env says.
 export ALERT_RULES="" INCIDENT_COOLDOWN=30m
+# Events stay on the local queue: never a real bus.
+export EVENT_BUS_NAME=""
 api_pid=""
 worker_pid=""
 result=FAIL
@@ -181,6 +183,36 @@ step_incident() {
     grep "\"account_id\":\"$spike\"" | grep -c '"rule_id":"error-rate"')" || true
   [ "$opened" = 1 ] || fail "incidents: $opened error-rate incidents opened over two runs, want 1"
   pass "two evaluator runs over one spike opened one incident"
+  step_announced "$spike"
+}
+
+# Takes every message off the local bus queue, one envelope per line.
+bus_messages() {
+  local reply bodies url="${SQS_ENDPOINT%/}/000000000000/$BUS_OUT_QUEUE_NAME"
+  while :; do
+    reply="$(curl -fs --max-time 10 "${SQS_ENDPOINT%/}/" \
+      -H 'Content-Type: application/x-amz-json-1.0' -H 'X-Amz-Target: AmazonSQS.ReceiveMessage' \
+      -d "{\"QueueUrl\":\"$url\",\"MaxNumberOfMessages\":10,\"WaitTimeSeconds\":1}")" || return 1
+    bodies="$(jq -r '.Messages[]?.Body' <<<"$reply")" || return 1
+    [ -n "$bodies" ] || return 0
+    printf '%s\n' "$bodies"
+  done
+}
+
+step_announced() { # account
+  local id events opened total matching
+  id="$(grep '"msg":"incident opened"' "$tmp/evaluator.log" | grep "\"account_id\":\"$1\"" |
+    grep '"rule_id":"error-rate"' | sed -n 's/.*"incident_id":"\([^"]*\)".*/\1/p')"
+  [ -n "$id" ] || fail "announcement: no incident_id in the evaluator log"
+  opened="$(grep '"msg":"incident opened"' "$tmp/evaluator.log" | grep -c "\"account_id\":\"$1\"")"
+  events="$(bus_messages)" || fail "announcement: cannot read the local bus queue"
+  # The spike opens other incidents too (latency), each with its own event.
+  total="$(jq -s --arg a "$1" '[.[] | select(.detail.account_ids == [$a])] | length' <<<"$events")"
+  [ "$total" = "$opened" ] || fail "announcement: $total events for $opened incidents of $1"
+  matching="$(jq -s --arg id "$id" '[.[] | select(.detail.incident_id == $id and
+    .source == "cx.incident-service" and ."detail-type" == "incident.detected")] | length' <<<"$events")"
+  [ "$matching" = 1 ] || fail "announcement: $matching incident.detected events of $id, want 1"
+  pass "the incident was announced once on the local bus"
 }
 
 step_unauthorized() {

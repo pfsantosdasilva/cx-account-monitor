@@ -9,6 +9,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
+	"github.com/aws/aws-sdk-go-v2/service/eventbridge"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
 
@@ -20,9 +21,10 @@ const maxAttempts = 3
 
 // Clients bundles the AWS service clients used by the service.
 type Clients struct {
-	DynamoDB *dynamodb.Client
-	SQS      *sqs.Client
-	S3       *s3.Client
+	DynamoDB    *dynamodb.Client
+	SQS         *sqs.Client
+	S3          *s3.Client
+	EventBridge *eventbridge.Client // no local override: local runs use a queue instead
 }
 
 // NewClients builds the clients, honouring local endpoint overrides.
@@ -33,6 +35,7 @@ func NewClients(ctx context.Context, cfg config.Config) (*Clients, error) {
 		return nil, fmt.Errorf("load aws config: %w", err)
 	}
 	return &Clients{
+		EventBridge: eventbridge.NewFromConfig(awsCfg),
 		DynamoDB: dynamodb.NewFromConfig(awsCfg, func(o *dynamodb.Options) {
 			if cfg.DynamoDBEndpoint != "" {
 				o.BaseEndpoint = aws.String(cfg.DynamoDBEndpoint)

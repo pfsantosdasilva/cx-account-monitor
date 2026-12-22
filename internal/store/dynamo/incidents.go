@@ -25,7 +25,7 @@ const (
 
 // IncidentsAPI is the subset of *dynamodb.Client used by Incidents.
 type IncidentsAPI interface {
-	PutItem(ctx context.Context, in *dynamodb.PutItemInput, opts ...func(*dynamodb.Options)) (*dynamodb.PutItemOutput, error)
+	TransactWriteItems(ctx context.Context, in *dynamodb.TransactWriteItemsInput, opts ...func(*dynamodb.Options)) (*dynamodb.TransactWriteItemsOutput, error)
 	UpdateItem(ctx context.Context, in *dynamodb.UpdateItemInput, opts ...func(*dynamodb.Options)) (*dynamodb.UpdateItemOutput, error)
 	Query(ctx context.Context, in *dynamodb.QueryInput, opts ...func(*dynamodb.Options)) (*dynamodb.QueryOutput, error)
 }
@@ -71,7 +71,8 @@ func (s *Incidents) Incidents(ctx context.Context, accountID string) ([]incident
 }
 
 // Open implements incidents.Store. The item is replaced as a whole, so nothing
-// of an earlier incident is left in it.
+// of an earlier incident is left in it. Its announcement is staged in the outbox
+// in the same transaction: both are written or neither.
 func (s *Incidents) Open(ctx context.Context, i incidents.Incident) (bool, error) {
 	item := key(prefixIncident+i.AccountID, prefixRule+i.RuleID)
 	item["incident_id"] = str(i.ID)
@@ -84,7 +85,13 @@ func (s *Incidents) Open(ctx context.Context, i incidents.Incident) (bool, error
 	item["opened_at"] = str(i.OpenedAt.UTC().Format(lastSeenLayout))
 	item[AttrTTL] = num(i.ExpiresAt.Unix())
 
-	_, err := s.client.PutItem(ctx, &dynamodb.PutItemInput{
+	event, err := incidents.Detected(i)
+	if err != nil {
+		return false, err
+	}
+	// The incident must stay first: its cancellation reason is what tells a
+	// refused open from a failure.
+	err = transact(ctx, s.client, []types.TransactWriteItem{{Put: &types.Put{
 		TableName: aws.String(s.table),
 		Item:      item,
 		ConditionExpression: aws.String("attribute_not_exists(#pk) OR #ttl <= :now_unix OR " +
@@ -97,8 +104,14 @@ func (s *Incidents) Open(ctx context.Context, i incidents.Incident) (bool, error
 			":now":      str(i.OpenedAt.UTC().Format(lastSeenLayout)),
 			":resolved": str(string(incidents.Resolved)),
 		},
-	})
-	return changed("open incident", err)
+	}}, {Put: &types.Put{TableName: aws.String(s.table), Item: outboxItem(event)}}})
+	switch {
+	case err == nil:
+		return true, nil
+	case firstConditionFailed(err):
+		return false, nil
+	}
+	return false, fmt.Errorf("dynamodb open incident: %w", err)
 }
 
 // Resolve implements incidents.Store.

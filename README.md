@@ -9,7 +9,8 @@ EventBridge), runs fully locally with Docker Compose. Work in progress.
 
 ## Run locally
 
-Needs Go and Docker Compose; no AWS account. DynamoDB Local and ElasticMQ stand in for DynamoDB and SQS.
+Needs Go and Docker Compose (`make e2e` also uses `curl` and `jq`); no AWS account. DynamoDB Local and ElasticMQ
+stand in for DynamoDB and SQS.
 
 ```sh
 make dev                              # start the stack, create the table, serve on 127.0.0.1:8080
@@ -143,8 +144,8 @@ A rule is `breached`, `healthy` or `insufficient_data`. Too few events, or an ac
 
 The evaluator judges every account against the rules and keeps at most one incident per account and rule. With the
 API and `make worker` running, `make evaluator` runs it once a minute (`make evaluator ARGS="-once"` runs it once).
-`cmd/evaluator` also has a Lambda handler for a one-minute schedule, but nothing is deployed, and incidents are
-only stored and logged: they are not yet announced on the event bus.
+`cmd/evaluator` also has a Lambda handler for a one-minute schedule, but nothing is deployed. Opened incidents are
+[announced](#announcing-incidents) on the event bus; resolved ones are not, as there is no contract for that.
 
 | Rule result | No incident, or expired | Open | Resolved |
 | --- | --- | --- | --- |
@@ -163,16 +164,33 @@ only stored and logged: they are not yet announced on the event bus.
 | --- | --- | --- |
 | `ALERT_RULES` | empty | Inline JSON rule set; empty means the built-in rules. |
 | `INCIDENT_COOLDOWN` | `30m` | Go duration, from `1m` to `24h`. |
+| `EVENT_BUS_NAME` | empty | EventBridge bus that receives the events; required on Lambda. Empty uses the local queue. |
+| `BUS_OUT_QUEUE_NAME` | `cx-account-monitor-bus-out` | Local stand-in for the bus, used when `EVENT_BUS_NAME` is empty. |
 
 **Limitation:** an account's last-seen time moves only when the worker has processed an event, so a queue backlog
 longer than the inactivity threshold can make active accounts look silent.
+
+### Announcing incidents
+
+Each opened incident is announced as [`incident.detected`](contracts/events/incident.detected.json) with source
+`cx.incident-service` and `event_id` `<incident_id>:incident.detected`.
+
+- **Outbox.** The incident and its event are written in one transaction, so there is never one without the other.
+- **Flush.** After every run, failed or not, the evaluator publishes up to 100 pending events, oldest first, and
+  deletes each one the bus accepted. There is no separate sweeper: what a crash or a bus outage left behind goes out
+  on a later run. A run stops after 3 failures, and an event not delivered within 24 h is given up.
+- **At least once.** An event is sent again, with the same `event_id`, when it could not be removed after publishing,
+  and overlapping runs may both send it. Consumers must dedupe on `event_id`.
+
+Locally the events go to the `cx-account-monitor-bus-out` queue of ElasticMQ, in the envelope EventBridge would
+deliver. A stack started before this queue was added needs `make down` once.
 
 ## Development
 
 ```sh
 make fmt lint test build
 make test-integration   # against the compose stack
-make e2e                # end to end: API, queue, worker, metrics and incidents; stop `make dev` first
+make e2e                # end to end: API, queue, worker, metrics, incidents and events; stop `make dev` first
 ```
 
 ## License

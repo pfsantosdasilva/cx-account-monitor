@@ -27,6 +27,7 @@ var (
 	regionRe    = regexp.MustCompile(`^[a-z]{2}(-[a-z]+)+-[0-9]$`)
 	tableNameRe = regexp.MustCompile(`^[A-Za-z0-9_.-]{3,255}$`)
 	queueNameRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,80}$`)
+	busNameRe   = regexp.MustCompile(`^[A-Za-z0-9._/-]{1,256}$`)
 	// S3 naming: 3-63 lowercase letters, digits, dots and hyphens, starting and
 	// ending with a letter or digit.
 	bucketNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$`)
@@ -70,14 +71,31 @@ type Evaluator struct {
 	Config
 	Rules    []rules.Rule
 	Cooldown time.Duration // how long a resolved incident is not opened again
+	// EventBusName, when set, receives the events; otherwise they go to the
+	// queue BusOutQueueName (local runs).
+	EventBusName    string
+	BusOutQueueName string
 }
 
 // LoadEvaluator is Load plus the settings only the evaluator needs: ALERT_RULES
-// (a JSON document; empty means the built-in rules) and INCIDENT_COOLDOWN.
+// (a JSON document; empty means the built-in rules), INCIDENT_COOLDOWN,
+// EVENT_BUS_NAME and BUS_OUT_QUEUE_NAME.
 func LoadEvaluator(getenv func(string) string) (Evaluator, error) {
 	base, err := Load(getenv)
 	c := Evaluator{Config: base, Cooldown: defaultCooldown}
 	errs := []error{err}
+
+	c.EventBusName = strings.TrimSpace(getenv("EVENT_BUS_NAME"))
+	if c.EventBusName != "" && !busNameRe.MatchString(c.EventBusName) {
+		errs = append(errs, fmt.Errorf("EVENT_BUS_NAME %q is invalid", c.EventBusName))
+	}
+	c.BusOutQueueName = strings.TrimSpace(getenv("BUS_OUT_QUEUE_NAME"))
+	if c.BusOutQueueName == "" {
+		c.BusOutQueueName = "cx-account-monitor-bus-out"
+	}
+	if !queueNameRe.MatchString(c.BusOutQueueName) {
+		errs = append(errs, fmt.Errorf("BUS_OUT_QUEUE_NAME %q is invalid", c.BusOutQueueName))
+	}
 
 	if doc := strings.TrimSpace(getenv("ALERT_RULES")); doc != "" {
 		c.Rules, err = rules.Parse([]byte(doc))
