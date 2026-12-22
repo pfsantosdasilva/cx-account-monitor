@@ -4,7 +4,7 @@ VERSION_PKG := github.com/pfsantosdasilva/cx-account-monitor/internal/version.Ve
 GOBIN := $(shell go env GOPATH)/bin
 export PATH := $(PATH):$(GOBIN)
 
-.PHONY: help fmt fmt-fix lint test test-integration build vuln dev worker evaluator metrics emit-telemetry e2e down clean
+.PHONY: help fmt fmt-fix lint test test-integration build vuln dev worker evaluator metrics emit-telemetry simulate e2e down clean
 
 help: ## Show targets
 	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "%-16s %s\n", $$1, $$2}'
@@ -52,6 +52,10 @@ metrics: ## Print the local metrics of an account (ARGS="-account acct-demo-001"
 emit-telemetry: ## Send sample telemetry to the local API (ARGS="-n 10 -status error")
 	@envfile=.env; [ -f $$envfile ] || envfile=.env.example; \
 	set -a; . ./$$envfile; set +a; go run ./cmd/emittelemetry $(ARGS)
+
+simulate: ## Send simulated traffic to the local API (ARGS="-scenario spike")
+	@envfile=.env; [ -f $$envfile ] || envfile=.env.example; \
+	set -a; . ./$$envfile; set +a; go run ./cmd/simulator $(ARGS)
 
 e2e: ## Local end-to-end gate (starts and removes the compose stack)
 	./scripts/e2e.sh
