@@ -122,6 +122,9 @@ func TestLoadEvaluator(t *testing.T) {
 		{name: "cooldown not a duration", env: map[string]string{"INCIDENT_COOLDOWN": "30"}, wantErr: "INCIDENT_COOLDOWN"},
 		{name: "bad rules", env: map[string]string{"ALERT_RULES": `{"rules":[]}`}, wantErr: "ALERT_RULES"},
 		{name: "bad shared setting", env: map[string]string{"TABLE_NAME": "a b"}, wantErr: "TABLE_NAME"},
+		{name: "event bus", env: map[string]string{"EVENT_BUS_NAME": "test-bus"}, rules: 3, cooldown: 30 * time.Minute},
+		{name: "bad event bus", env: map[string]string{"EVENT_BUS_NAME": "a b"}, wantErr: "EVENT_BUS_NAME"},
+		{name: "bad bus queue", env: map[string]string{"BUS_OUT_QUEUE_NAME": "a.b"}, wantErr: "BUS_OUT_QUEUE_NAME"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -136,6 +139,9 @@ func TestLoadEvaluator(t *testing.T) {
 				t.Fatal(err)
 			}
 			if len(got.Rules) != tt.rules || got.Cooldown != tt.cooldown || got.TableName != "cx-account-monitor" {
+				t.Fatalf("got %+v", got)
+			}
+			if got.EventBusName != tt.env["EVENT_BUS_NAME"] || got.BusOutQueueName != "cx-account-monitor-bus-out" {
 				t.Fatalf("got %+v", got)
 			}
 		})

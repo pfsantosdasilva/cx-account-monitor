@@ -1,5 +1,6 @@
-// Command evaluator opens and resolves incidents from the account metrics: a
-// Lambda on a schedule in AWS, a once-a-minute loop locally.
+// Command evaluator opens and resolves incidents from the account metrics and
+// announces the opened ones: a Lambda on a schedule in AWS, a once-a-minute loop
+// locally.
 package main
 
 import (
@@ -17,6 +18,7 @@ import (
 	"github.com/aws/aws-lambda-go/lambda"
 
 	"github.com/pfsantosdasilva/cx-account-monitor/internal/awsx"
+	"github.com/pfsantosdasilva/cx-account-monitor/internal/bus"
 	"github.com/pfsantosdasilva/cx-account-monitor/internal/config"
 	"github.com/pfsantosdasilva/cx-account-monitor/internal/incidents"
 	"github.com/pfsantosdasilva/cx-account-monitor/internal/store/dynamo"
@@ -25,8 +27,10 @@ import (
 
 const (
 	interval = time.Minute
-	// runTimeout ends a run before the next one is due.
-	runTimeout = 50 * time.Second
+	// The two parts of a run have their own time, so that a slow evaluation
+	// cannot keep events from going out. Together they end before the next run.
+	evaluateTimeout = 40 * time.Second
+	flushTimeout    = 10 * time.Second
 )
 
 func main() {
@@ -54,6 +58,11 @@ func run(ctx context.Context, args []string, getenv func(string) string, logger 
 	if err != nil {
 		return err
 	}
+	inLambda := getenv("AWS_LAMBDA_FUNCTION_NAME") != ""
+	if inLambda && cfg.EventBusName == "" {
+		// Fail the deploy: there is no local queue to stand in for the bus.
+		return errors.New("EVENT_BUS_NAME is required on Lambda")
+	}
 	clients, err := awsx.NewClients(ctx, cfg.Config)
 	if err != nil {
 		return err
@@ -66,15 +75,18 @@ func run(ctx context.Context, args []string, getenv func(string) string, logger 
 		Logger:   logger,
 		Now:      time.Now,
 	}
-	evaluate := func(ctx context.Context) error {
-		ctx, cancel := context.WithTimeout(ctx, runTimeout)
-		defer cancel()
+	var publisher bus.Publisher = &bus.LocalQueue{Client: clients.SQS, QueueName: cfg.BusOutQueueName, Region: cfg.Region}
+	if cfg.EventBusName != "" {
+		publisher = &bus.EventBridge{Client: clients.EventBridge, BusName: cfg.EventBusName}
+	}
+	relay := &bus.Relay{Outbox: dynamo.NewOutbox(clients.DynamoDB, cfg.TableName), Publisher: publisher, Logger: logger}
+	evaluate := cycle(func(ctx context.Context) error {
 		_, err := evaluator.Run(ctx)
 		return err
-	}
+	}, relay.Flush)
 
 	switch {
-	case getenv("AWS_LAMBDA_FUNCTION_NAME") != "":
+	case inLambda:
 		logger.Info("starting lambda", "version", version.Version)
 		// The schedule's payload says nothing the evaluator needs.
 		lambda.StartWithOptions(func(ctx context.Context, _ json.RawMessage) error {
@@ -88,6 +100,21 @@ func run(ctx context.Context, args []string, getenv func(string) string, logger 
 	loop(ctx, interval, evaluate, logger)
 	logger.Info("stopped")
 	return nil
+}
+
+// cycle is one run: evaluate, then flush the outbox, also when the evaluation
+// failed. There is no separate sweeper: every run flushes what earlier ones left
+// behind, so an event missed by a crash or a bus outage goes out a run later.
+func cycle(evaluate, flush func(context.Context) error) func(context.Context) error {
+	step := func(ctx context.Context, timeout time.Duration, f func(context.Context) error) error {
+		ctx, cancel := context.WithTimeout(ctx, timeout)
+		defer cancel()
+		return f(ctx)
+	}
+	return func(ctx context.Context) error {
+		evaluated := step(ctx, evaluateTimeout, evaluate)
+		return errors.Join(evaluated, step(ctx, flushTimeout, flush))
+	}
 }
 
 // loop evaluates now and then every interval, until ctx is done. Runs do not

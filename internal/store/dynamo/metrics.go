@@ -103,31 +103,43 @@ func (m *Metrics) Record(ctx context.Context, e telemetry.Event) (bool, error) {
 	return duplicate, nil
 }
 
-// write runs the transaction, retrying conflicts with jittered backoff. It
-// reports a duplicate when the dedupe marker already exists.
+// write runs the transaction. It reports a duplicate when the dedupe marker
+// already exists.
 func (m *Metrics) write(ctx context.Context, items []types.TransactWriteItem) (bool, error) {
+	err := transact(ctx, m.client, items)
+	switch {
+	case err == nil:
+		return false, nil
+	case firstConditionFailed(err):
+		return true, nil
+	}
+	return false, fmt.Errorf("dynamodb record event: %w", err)
+}
+
+type transactor interface {
+	TransactWriteItems(ctx context.Context, in *dynamodb.TransactWriteItemsInput, opts ...func(*dynamodb.Options)) (*dynamodb.TransactWriteItemsOutput, error)
+}
+
+// transact runs a transaction, retrying conflicts with jittered backoff. A
+// failed condition of the first item is returned at once, not retried.
+func transact(ctx context.Context, client transactor, items []types.TransactWriteItem) error {
 	for attempt := 1; ; attempt++ {
-		_, err := m.client.TransactWriteItems(ctx, &dynamodb.TransactWriteItemsInput{TransactItems: items})
-		switch {
-		case err == nil:
-			return false, nil
-		case isDuplicate(err):
-			return true, nil
-		case !isConflict(err) || attempt == conflictAttempts:
-			return false, fmt.Errorf("dynamodb record event: %w", err)
+		_, err := client.TransactWriteItems(ctx, &dynamodb.TransactWriteItemsInput{TransactItems: items})
+		if err == nil || firstConditionFailed(err) || !isConflict(err) || attempt == conflictAttempts {
+			return err
 		}
 		step := conflictBackoff << (attempt - 1)
 		wait := step/2 + rand.N(step/2+1) //nolint:gosec // jitter, not a secret
 		select {
 		case <-ctx.Done():
-			return false, fmt.Errorf("dynamodb record event: retry interrupted: %w", ctx.Err())
+			return fmt.Errorf("retry interrupted: %w", ctx.Err())
 		case <-time.After(wait):
 		}
 	}
 }
 
-// transaction builds the writes of one event. The marker must stay first:
-// isDuplicate looks at its cancellation reason.
+// transaction builds the writes of one event. The marker must stay first: its
+// cancellation reason is what tells a duplicate.
 func (m *Metrics) transaction(e telemetry.Event, at time.Time) []types.TransactWriteItem {
 	failed := 0
 	if e.Status == telemetry.StatusError {
@@ -224,9 +236,9 @@ func (m *Metrics) touch(ctx context.Context, accountID string, at time.Time) err
 	return nil
 }
 
-// isDuplicate reports whether the transaction was cancelled because the dedupe
-// marker already exists.
-func isDuplicate(err error) bool {
+// firstConditionFailed reports whether the transaction was cancelled by the
+// condition of its first item, the only one that has a condition here.
+func firstConditionFailed(err error) bool {
 	var canceled *types.TransactionCanceledException
 	return errors.As(err, &canceled) && len(canceled.CancellationReasons) > 0 &&
 		aws.ToString(canceled.CancellationReasons[0].Code) == conditionFailed

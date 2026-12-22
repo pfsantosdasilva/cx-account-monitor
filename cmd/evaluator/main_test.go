@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -68,5 +69,47 @@ func TestLoop(t *testing.T) {
 	}, discard)
 	if runs != 3 {
 		t.Fatalf("%d runs, want 3: a failure must not end the loop, cancellation must", runs)
+	}
+}
+
+func TestCycle(t *testing.T) {
+	evaluationErr, flushErr := errors.New("evaluation"), errors.New("flush")
+	tests := []struct {
+		name     string
+		evaluate func(context.Context) error
+		want     error
+	}{
+		{name: "evaluated", evaluate: func(context.Context) error { return nil }},
+		{name: "failed", evaluate: func(context.Context) error { return evaluationErr }, want: evaluationErr},
+		{name: "timed out", evaluate: func(context.Context) error { return context.DeadlineExceeded }, want: context.DeadlineExceeded},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			flushed := false
+			err := cycle(tt.evaluate, func(ctx context.Context) error {
+				flushed = true
+				deadline, ok := ctx.Deadline()
+				if !ok || time.Until(deadline) > flushTimeout || ctx.Err() != nil {
+					t.Errorf("flush context: deadline %v, err %v", deadline, ctx.Err())
+				}
+				return flushErr
+			})(t.Context())
+			if !flushed || !errors.Is(err, flushErr) || (tt.want != nil && !errors.Is(err, tt.want)) {
+				t.Fatalf("flushed = %v, err = %v", flushed, err)
+			}
+		})
+	}
+}
+
+func TestLambdaNeedsEventBus(t *testing.T) {
+	getenv := func(k string) string {
+		if k == "AWS_LAMBDA_FUNCTION_NAME" {
+			return "test-function"
+		}
+		return ""
+	}
+	err := run(t.Context(), nil, getenv, discard)
+	if err == nil || !strings.Contains(err.Error(), "EVENT_BUS_NAME") {
+		t.Fatalf("err = %v", err)
 	}
 }
