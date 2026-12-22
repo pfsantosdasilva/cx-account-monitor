@@ -10,24 +10,32 @@ import (
 
 	"github.com/aws/aws-lambda-go/events"
 
+	"github.com/pfsantosdasilva/cx-account-monitor/internal/archive"
 	"github.com/pfsantosdasilva/cx-account-monitor/internal/metrics"
 	"github.com/pfsantosdasilva/cx-account-monitor/internal/telemetry"
 )
 
-// recordTimeout bounds the writes of one event.
-const recordTimeout = 5 * time.Second
+const (
+	recordTimeout  = 5 * time.Second  // the writes of one event
+	archiveTimeout = 10 * time.Second // the one archive write of a batch
+)
 
 // Handler processes SQS batches of telemetry events, one event per message.
 type Handler struct {
 	Recorder metrics.Recorder
+	Archiver archive.Archiver
 	Logger   *slog.Logger     // defaults to slog.Default()
 	Now      func() time.Time // defaults to time.Now
 }
 
-// Handle records the events of a batch in order. Only the messages that failed
-// for a transient reason are reported, to be delivered again. A message that
-// can never succeed is dropped: retrying it would only fill the dead-letter
-// queue.
+// Handle records the events of a batch in order, then archives them in one
+// write. Only the messages that failed for a transient reason are reported, to
+// be delivered again. A message that can never succeed is dropped: retrying it
+// would only fill the dead-letter queue.
+//
+// The archive is at-least-once: it gets every valid event, duplicates included.
+// If it cannot be written, every valid message is reported as failed; the
+// redelivery counts nothing twice and archives them.
 func (h *Handler) Handle(ctx context.Context, ev events.SQSEvent) (events.SQSEventResponse, error) {
 	logger := h.Logger
 	if logger == nil {
@@ -40,6 +48,8 @@ func (h *Handler) Handle(ctx context.Context, ev events.SQSEvent) (events.SQSEve
 
 	failures := []events.SQSBatchItemFailure{}
 	var recorded, duplicates, dropped int
+	var valid []telemetry.Event
+	var validIDs []string // message ids of valid
 	for _, m := range ev.Records {
 		e, err := parse(m.Body, now())
 		if err != nil {
@@ -47,6 +57,8 @@ func (h *Handler) Handle(ctx context.Context, ev events.SQSEvent) (events.SQSEve
 			logger.WarnContext(ctx, "dropping invalid message", "message_id", m.MessageId, "error", err.Error())
 			continue
 		}
+		valid = append(valid, e)
+		validIDs = append(validIDs, m.MessageId)
 		recordCtx, cancel := context.WithTimeout(ctx, recordTimeout)
 		duplicate, err := h.Recorder.Record(recordCtx, e)
 		cancel()
@@ -59,6 +71,18 @@ func (h *Handler) Handle(ctx context.Context, ev events.SQSEvent) (events.SQSEve
 			duplicates++
 		default:
 			recorded++
+		}
+	}
+	if len(valid) > 0 {
+		archiveCtx, cancel := context.WithTimeout(ctx, archiveTimeout)
+		err := h.Archiver.Write(archiveCtx, valid)
+		cancel()
+		if err != nil {
+			logger.ErrorContext(ctx, "archive failed, batch will be retried", "events", len(valid), "error", err.Error())
+			failures = failures[:0]
+			for _, id := range validIDs {
+				failures = append(failures, events.SQSBatchItemFailure{ItemIdentifier: id})
+			}
 		}
 	}
 	logger.InfoContext(ctx, "batch processed", "received", len(ev.Records), "recorded", recorded,

@@ -22,6 +22,7 @@ import (
 //	pk=EVT#<event_id>    sk=EVT               dedupe marker
 //	pk=ACCT#<account_id> sk=MIN#<minute>      counts of one minute
 //	pk=ACCT#<account_id> sk=META              events_total, last_seen_at
+//	pk=ACCT#<account_id> sk=DAY#<day>         counts of one UTC day (rollup)
 //
 // The META items alone are in the sparse index gsi1 (gsi1pk=ACCOUNTS,
 // gsi1sk=<account_id>), which lists the accounts: a silent account writes
@@ -30,6 +31,7 @@ const (
 	prefixEvent   = "EVT#"
 	prefixAccount = "ACCT#"
 	prefixMinute  = "MIN#"
+	prefixDay     = "DAY#"
 	skEvent       = "EVT"
 	skMeta        = "META"
 	gsiAccounts   = "ACCOUNTS" // the one partition of the account index
@@ -38,6 +40,9 @@ const (
 	// (telemetry.MaxAge, 7 days), or a resent event would be counted again.
 	dedupeTTL = telemetry.MaxAge + 24*time.Hour
 	minuteTTL = 48 * time.Hour
+	// dayTTL is counted from the start of the day. It keeps a full "last week"
+	// readable (the day itself, 7 more) with one day of margin.
+	dayTTL = 9 * 24 * time.Hour
 
 	// lastSeenLayout has a fixed width, so that the string order used by the
 	// condition is the time order (RFC3339Nano trims trailing zeros).
@@ -129,6 +134,7 @@ func (m *Metrics) transaction(e telemetry.Event, at time.Time) []types.TransactW
 		failed = 1
 	}
 	minute := at.Truncate(time.Minute)
+	day := at.Truncate(24 * time.Hour) // UTC midnight: at is UTC
 
 	add := "ADD #total :one, #errors :failed"
 	if e.LatencyMS != nil {
@@ -180,6 +186,21 @@ func (m *Metrics) transaction(e telemetry.Event, at time.Time) []types.TransactW
 			ExpressionAttributeValues: map[string]types.AttributeValue{
 				":one": num(1), ":account": str(e.AccountID), ":ttl": num(m.now().Add(dedupeTTL).Unix()),
 				":accounts": str(gsiAccounts),
+			},
+		}},
+		{Update: &types.Update{
+			TableName:        aws.String(m.table),
+			Key:              key(prefixAccount+e.AccountID, prefixDay+metrics.DayKey(at)),
+			UpdateExpression: aws.String("ADD #total :one, #errors :failed SET #account = :account, #day = :day, #ttl = if_not_exists(#ttl, :ttl)"),
+			ExpressionAttributeNames: map[string]string{
+				"#total": "total", "#errors": "errors", "#account": "account_id", "#day": "day", "#ttl": AttrTTL,
+			},
+			ExpressionAttributeValues: map[string]types.AttributeValue{
+				":one":     num(1),
+				":failed":  num(int64(failed)),
+				":account": str(e.AccountID),
+				":day":     str(metrics.DayKey(at)),
+				":ttl":     num(day.Add(dayTTL).Unix()),
 			},
 		}},
 	}

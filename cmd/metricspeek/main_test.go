@@ -24,6 +24,28 @@ func TestRunRejectsBadFlags(t *testing.T) {
 	}
 }
 
+func TestRunRejectsBadTopErrors(t *testing.T) {
+	for _, args := range [][]string{
+		{"-top-errors", "7"}, {"-top-errors", "0d"}, {"-top-errors", "xd"}, {"-top-errors", "32d"},
+		{"-top-errors", "7d", "-accounts"}, {"-top-errors", "7d", "-window", "5m"},
+	} {
+		if err := run(args, func(string) string { return "" }, io.Discard); err == nil || !strings.Contains(err.Error(), "-top-errors") {
+			t.Errorf("%v: err = %v", args, err)
+		}
+	}
+}
+
+func TestWriteRanking(t *testing.T) {
+	var out strings.Builder
+	if err := writeRanking(&out, []metrics.AccountErrors{{AccountID: "acct-test", Errors: 2, Total: 5}}); err != nil {
+		t.Fatal(err)
+	}
+	want := `{"kind":"top_errors","rank":1,"account_id":"acct-test","errors":2,"total":5}`
+	if got := strings.TrimSpace(out.String()); got != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+}
+
 func TestWriteWindow(t *testing.T) {
 	now := time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC)
 	latency := make([]int, len(metrics.LatencyBoundsMS))

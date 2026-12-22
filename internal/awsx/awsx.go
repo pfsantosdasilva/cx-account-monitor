@@ -9,6 +9,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
 
 	"github.com/pfsantosdasilva/cx-account-monitor/internal/config"
@@ -21,6 +22,7 @@ const maxAttempts = 3
 type Clients struct {
 	DynamoDB *dynamodb.Client
 	SQS      *sqs.Client
+	S3       *s3.Client
 }
 
 // NewClients builds the clients, honouring local endpoint overrides.
@@ -39,6 +41,12 @@ func NewClients(ctx context.Context, cfg config.Config) (*Clients, error) {
 		SQS: sqs.NewFromConfig(awsCfg, func(o *sqs.Options) {
 			if cfg.SQSEndpoint != "" {
 				o.BaseEndpoint = aws.String(cfg.SQSEndpoint)
+			}
+		}),
+		S3: s3.NewFromConfig(awsCfg, func(o *s3.Options) {
+			if cfg.S3Endpoint != "" {
+				o.BaseEndpoint = aws.String(cfg.S3Endpoint)
+				o.UsePathStyle = true // local S3 stand-ins have no bucket subdomains
 			}
 		}),
 	}, nil

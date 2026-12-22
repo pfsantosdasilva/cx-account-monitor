@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
@@ -11,6 +12,27 @@ import (
 
 	"github.com/pfsantosdasilva/cx-account-monitor/internal/telemetry"
 )
+
+func TestTransactionDailyRollup(t *testing.T) {
+	at := time.Date(2026, 1, 2, 23, 59, 59, 0, time.UTC)
+	items := NewMetrics(nil, "table").transaction(telemetry.Event{
+		EventID: "tel-test-3", AccountID: "acct-test", Type: telemetry.TypeLogin, Status: telemetry.StatusError,
+	}, at)
+	if len(items) != 4 || items[0].Put == nil {
+		t.Fatalf("want 4 writes with the dedupe marker first, got %+v", items)
+	}
+	day := items[3].Update
+	if got := stringAttr(day.Key, AttrSK); got != "DAY#2026-01-02" {
+		t.Errorf("sk = %q", got)
+	}
+	if got := intAttr(day.ExpressionAttributeValues, ":failed"); got != 1 {
+		t.Errorf(":failed = %d", got)
+	}
+	want := time.Date(2026, 1, 11, 0, 0, 0, 0, time.UTC).Unix()
+	if got := intAttr(day.ExpressionAttributeValues, ":ttl"); int64(got) != want {
+		t.Errorf(":ttl = %d, want %d", got, want)
+	}
+}
 
 type fakeMetricsAPI struct {
 	MetricsAPI

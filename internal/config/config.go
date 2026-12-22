@@ -16,6 +16,9 @@ var (
 	regionRe    = regexp.MustCompile(`^[a-z]{2}(-[a-z]+)+-[0-9]$`)
 	tableNameRe = regexp.MustCompile(`^[A-Za-z0-9_.-]{3,255}$`)
 	queueNameRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,80}$`)
+	// S3 naming: 3-63 lowercase letters, digits, dots and hyphens, starting and
+	// ending with a letter or digit.
+	bucketNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$`)
 )
 
 // Config holds the runtime settings of the service.
@@ -29,6 +32,11 @@ type Config struct {
 	// up from TelemetryQueueName.
 	TelemetryQueueName string
 	TelemetryQueueURL  string
+	// ArchiveBucket, when set, receives the raw event archive; otherwise it is
+	// written under ArchiveDir (local runs).
+	ArchiveBucket string
+	ArchiveDir    string
+	S3Endpoint    string // empty means the real AWS endpoint
 	// IngestToken authenticates POST /v1/events. It is a secret: never log it.
 	// Only LoadAPI sets it, so no other binary holds it.
 	IngestToken string
@@ -63,6 +71,9 @@ func Load(getenv func(string) string) (Config, error) {
 		TableName:          get("TABLE_NAME", "cx-account-monitor"),
 		TelemetryQueueName: get("TELEMETRY_QUEUE_NAME", "cx-account-monitor-telemetry"),
 		TelemetryQueueURL:  get("TELEMETRY_QUEUE_URL", ""),
+		ArchiveBucket:      get("ARCHIVE_BUCKET", ""),
+		ArchiveDir:         get("ARCHIVE_DIR", "./dist/archive"),
+		S3Endpoint:         get("S3_ENDPOINT", ""),
 	}
 	return c, c.validate()
 }
@@ -79,6 +90,7 @@ func (c Config) validate() error {
 		{"DYNAMODB_ENDPOINT", c.DynamoDBEndpoint},
 		{"SQS_ENDPOINT", c.SQSEndpoint},
 		{"TELEMETRY_QUEUE_URL", c.TelemetryQueueURL},
+		{"S3_ENDPOINT", c.S3Endpoint},
 	} {
 		if u.value == "" {
 			continue
@@ -93,6 +105,9 @@ func (c Config) validate() error {
 	}
 	if !queueNameRe.MatchString(c.TelemetryQueueName) {
 		errs = append(errs, fmt.Errorf("TELEMETRY_QUEUE_NAME %q is invalid", c.TelemetryQueueName))
+	}
+	if c.ArchiveBucket != "" && (!bucketNameRe.MatchString(c.ArchiveBucket) || strings.Contains(c.ArchiveBucket, "..")) {
+		errs = append(errs, fmt.Errorf("ARCHIVE_BUCKET %q is not a valid bucket name", c.ArchiveBucket))
 	}
 	return errors.Join(errs...)
 }
