@@ -135,6 +135,8 @@ func TestRunRejectsBadInput(t *testing.T) {
 		{"no token", nil, ""},
 		{"bad status", []string{"-status", "nope"}, testToken},
 		{"zero events", []string{"-n", "0"}, testToken},
+		{"negative age", []string{"-ago", "-1m"}, testToken},
+		{"too old", []string{"-ago", "168h"}, testToken},
 		{"extra argument", []string{"more"}, testToken},
 	}
 	for _, tt := range tests {
@@ -144,5 +146,28 @@ func TestRunRejectsBadInput(t *testing.T) {
 				t.Fatal("expected an error")
 			}
 		})
+	}
+}
+
+func TestRunBackdates(t *testing.T) {
+	var occurred []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var batch telemetry.Batch
+		if err := json.NewDecoder(r.Body).Decode(&batch); err != nil {
+			t.Errorf("decoding body: %v", err)
+		}
+		for _, e := range batch.Events {
+			occurred = append(occurred, e.OccurredAt)
+		}
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer srv.Close()
+	args := []string{"-url", srv.URL, "-n", "1", "-ago", "1h"}
+	if err := run(context.Background(), args, func(string) string { return testToken }, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	at, err := time.Parse(time.RFC3339Nano, occurred[0])
+	if age := time.Since(at); err != nil || age < time.Hour || age > time.Hour+time.Minute {
+		t.Fatalf("occurred %s ago, err %v", age, err)
 	}
 }

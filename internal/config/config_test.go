@@ -3,6 +3,7 @@ package config
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestLoadAPI(t *testing.T) {
@@ -100,5 +101,43 @@ func TestLoadAPIReportsSharedAndTokenErrors(t *testing.T) {
 	})
 	if err == nil || !strings.Contains(err.Error(), "AWS_REGION") || !strings.Contains(err.Error(), "INGEST_TOKEN") {
 		t.Fatalf("err = %v, want both problems", err)
+	}
+}
+
+func TestLoadEvaluator(t *testing.T) {
+	const oneRule = `{"rules":[{"id":"quiet","type":"inactivity","threshold":5,"min_events":1,"severity":"low"}]}`
+	tests := []struct {
+		name     string
+		env      map[string]string
+		rules    int
+		cooldown time.Duration
+		wantErr  string // substring; empty means no error
+	}{
+		{name: "defaults", rules: 3, cooldown: 30 * time.Minute},
+		{name: "overrides", env: map[string]string{"ALERT_RULES": oneRule, "INCIDENT_COOLDOWN": "1h"}, rules: 1, cooldown: time.Hour},
+		{name: "shortest cooldown", env: map[string]string{"INCIDENT_COOLDOWN": "1m"}, rules: 3, cooldown: time.Minute},
+		{name: "longest cooldown", env: map[string]string{"INCIDENT_COOLDOWN": "24h"}, rules: 3, cooldown: 24 * time.Hour},
+		{name: "cooldown too short", env: map[string]string{"INCIDENT_COOLDOWN": "59s"}, wantErr: "INCIDENT_COOLDOWN"},
+		{name: "cooldown too long", env: map[string]string{"INCIDENT_COOLDOWN": "24h1s"}, wantErr: "INCIDENT_COOLDOWN"},
+		{name: "cooldown not a duration", env: map[string]string{"INCIDENT_COOLDOWN": "30"}, wantErr: "INCIDENT_COOLDOWN"},
+		{name: "bad rules", env: map[string]string{"ALERT_RULES": `{"rules":[]}`}, wantErr: "ALERT_RULES"},
+		{name: "bad shared setting", env: map[string]string{"TABLE_NAME": "a b"}, wantErr: "TABLE_NAME"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := LoadEvaluator(func(k string) string { return tt.env[k] })
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("err = %v, want it to mention %s", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got.Rules) != tt.rules || got.Cooldown != tt.cooldown || got.TableName != "cx-account-monitor" {
+				t.Fatalf("got %+v", got)
+			}
+		})
 	}
 }

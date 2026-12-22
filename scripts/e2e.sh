@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Local end-to-end regression gate: telemetry -> API -> queue -> worker -> metrics.
+# Local end-to-end regression gate: telemetry -> API -> queue -> worker -> metrics -> incidents.
 # Usage: make e2e   (E2E_KEEP=1 keeps the compose stack running afterwards)
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -26,6 +26,8 @@ fi
 tmp="$(mktemp -d)"
 # The archive of this run only, removed with the rest of tmp.
 export ARCHIVE_DIR="$tmp/archive" ARCHIVE_BUCKET=""
+# The built-in rules, whatever a local .env says.
+export ALERT_RULES="" INCIDENT_COOLDOWN=30m
 api_pid=""
 worker_pid=""
 result=FAIL
@@ -38,7 +40,7 @@ cleanup() {
     wait "$pid" 2>/dev/null || true
   done
   if [ $rc -ne 0 ]; then
-    for log in api worker; do
+    for log in api worker evaluator; do
       echo "--- $log log"
       tail -n 15 "$tmp/$log.log" 2>/dev/null || true
     done
@@ -71,6 +73,7 @@ start_stack() {
   go build -o "$tmp/emittelemetry" ./cmd/emittelemetry
   go build -o "$tmp/worker" ./cmd/worker
   go build -o "$tmp/metricspeek" ./cmd/metricspeek
+  go build -o "$tmp/evaluator" ./cmd/evaluator
   "$tmp/localsetup" >/dev/null
 }
 
@@ -160,6 +163,26 @@ step_archive() {
   pass "top errors lists the account"
 }
 
+# A spike of errors, two minutes ago so that its minute is complete, is one
+# incident however often it is evaluated.
+step_incident() {
+  local spike out run opened
+  spike="acct-e2e-spike-$(date +%s)"
+  out="$("$tmp/emittelemetry" -url "$base" -account "$spike" -n 20 -status error -ago 2m)" ||
+    fail "emit spike: $out"
+  [ "$out" = '202 {"accepted":20}' ] || fail "emit spike: unexpected reply: $out"
+  pass "emit a spike of 20 errors (202)"
+  wait_queue_empty
+  : >"$tmp/evaluator.log"
+  for run in 1 2; do
+    "$tmp/evaluator" -once >>"$tmp/evaluator.log" 2>&1 || fail "evaluator run $run failed"
+  done
+  opened="$(grep '"msg":"incident opened"' "$tmp/evaluator.log" |
+    grep "\"account_id\":\"$spike\"" | grep -c '"rule_id":"error-rate"')" || true
+  [ "$opened" = 1 ] || fail "incidents: $opened error-rate incidents opened over two runs, want 1"
+  pass "two evaluator runs over one spike opened one incident"
+}
+
 step_unauthorized() {
   expect_code "POST without token" 401 -X POST -H 'Content-Type: application/json' -d '{}' "$base/v1/events"
 }
@@ -173,6 +196,7 @@ start_worker
 wait_queue_empty
 step_duplicates
 step_archive
+step_incident
 step_unauthorized
 
 result=PASS

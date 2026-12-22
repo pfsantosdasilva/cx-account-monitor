@@ -8,9 +8,20 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"time"
+
+	"github.com/pfsantosdasilva/cx-account-monitor/internal/rules"
 )
 
 const minTokenLen = 16
+
+// The bounds of INCIDENT_COOLDOWN. The maximum is how long a resolved incident
+// is kept (incidents.TTL).
+const (
+	defaultCooldown = 30 * time.Minute
+	minCooldown     = time.Minute
+	maxCooldown     = 24 * time.Hour
+)
 
 var (
 	regionRe    = regexp.MustCompile(`^[a-z]{2}(-[a-z]+)+-[0-9]$`)
@@ -52,6 +63,37 @@ func LoadAPI(getenv func(string) string) (Config, error) {
 		err = errors.Join(err, fmt.Errorf("INGEST_TOKEN is required, at least %d characters", minTokenLen))
 	}
 	return c, err
+}
+
+// Evaluator holds the settings of the evaluator.
+type Evaluator struct {
+	Config
+	Rules    []rules.Rule
+	Cooldown time.Duration // how long a resolved incident is not opened again
+}
+
+// LoadEvaluator is Load plus the settings only the evaluator needs: ALERT_RULES
+// (a JSON document; empty means the built-in rules) and INCIDENT_COOLDOWN.
+func LoadEvaluator(getenv func(string) string) (Evaluator, error) {
+	base, err := Load(getenv)
+	c := Evaluator{Config: base, Cooldown: defaultCooldown}
+	errs := []error{err}
+
+	if doc := strings.TrimSpace(getenv("ALERT_RULES")); doc != "" {
+		c.Rules, err = rules.Parse([]byte(doc))
+	} else {
+		c.Rules, err = rules.Default()
+	}
+	if err != nil {
+		errs = append(errs, fmt.Errorf("ALERT_RULES: %w", err))
+	}
+	if v := strings.TrimSpace(getenv("INCIDENT_COOLDOWN")); v != "" {
+		c.Cooldown, err = time.ParseDuration(v)
+		if err != nil || c.Cooldown < minCooldown || c.Cooldown > maxCooldown {
+			errs = append(errs, fmt.Errorf("INCIDENT_COOLDOWN %q must be a duration from %s to %s", v, minCooldown, maxCooldown))
+		}
+	}
+	return c, errors.Join(errs...)
 }
 
 // Load reads the settings shared by every binary using getenv (usually
