@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -21,6 +22,12 @@ const (
 	defaultCooldown = 30 * time.Minute
 	minCooldown     = time.Minute
 	maxCooldown     = 24 * time.Hour
+)
+
+// The bounds of SIM_DAILY_CAP: it is a cost guard, so it cannot be set high.
+const (
+	defaultSimDailyCap = 3000
+	maxSimDailyCap     = 10000
 )
 
 var (
@@ -112,6 +119,26 @@ func LoadEvaluator(getenv func(string) string) (Evaluator, error) {
 		}
 	}
 	return c, errors.Join(errs...)
+}
+
+// Simulator holds the settings of the scheduled simulator.
+type Simulator struct {
+	Config
+	DailyCap int // most events sent on one UTC day
+}
+
+// LoadSimulator is Load plus SIM_DAILY_CAP.
+func LoadSimulator(getenv func(string) string) (Simulator, error) {
+	base, err := Load(getenv)
+	c := Simulator{Config: base, DailyCap: defaultSimDailyCap}
+	if v := strings.TrimSpace(getenv("SIM_DAILY_CAP")); v != "" {
+		n, parseErr := strconv.Atoi(v)
+		if parseErr != nil || n < 1 || n > maxSimDailyCap {
+			err = errors.Join(err, fmt.Errorf("SIM_DAILY_CAP %q must be a number from 1 to %d", v, maxSimDailyCap))
+		}
+		c.DailyCap = n
+	}
+	return c, err
 }
 
 // Load reads the settings shared by every binary using getenv (usually

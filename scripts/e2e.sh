@@ -30,6 +30,7 @@ export ARCHIVE_DIR="$tmp/archive" ARCHIVE_BUCKET=""
 export ALERT_RULES="" INCIDENT_COOLDOWN=30m
 # Events stay on the local queue: never a real bus.
 export EVENT_BUS_NAME=""
+export SIM_DAILY_CAP=3000
 api_pid=""
 worker_pid=""
 result=FAIL
@@ -42,7 +43,7 @@ cleanup() {
     wait "$pid" 2>/dev/null || true
   done
   if [ $rc -ne 0 ]; then
-    for log in api worker evaluator simulator-evaluator; do
+    for log in api worker evaluator simulator-evaluator simschedule; do
       echo "--- $log log"
       tail -n 15 "$tmp/$log.log" 2>/dev/null || true
     done
@@ -68,15 +69,11 @@ expect_code() { # name want curl-args...
 }
 
 start_stack() {
+  # Built before the stack starts: linking takes enough memory to push the
+  # containers into swap on a small machine, and they then miss their deadlines.
+  go build -o "$tmp/" ./cmd/...
   # The stack is removed with its volumes at the end, so every run starts clean.
   docker compose up -d --wait
-  go build -o "$tmp/localsetup" ./cmd/localsetup
-  go build -o "$tmp/api" ./cmd/api
-  go build -o "$tmp/emittelemetry" ./cmd/emittelemetry
-  go build -o "$tmp/simulator" ./cmd/simulator
-  go build -o "$tmp/worker" ./cmd/worker
-  go build -o "$tmp/metricspeek" ./cmd/metricspeek
-  go build -o "$tmp/evaluator" ./cmd/evaluator
   "$tmp/localsetup" >/dev/null
 }
 
@@ -93,7 +90,14 @@ start_api() {
 
 step_health() {
   expect_code "/healthz" 200 "$base/healthz"
-  expect_code "/readyz" 200 "$base/readyz"
+  local try code
+  for try in $(seq 15); do
+    code="$(http_code "$base/readyz")" || code=000
+    [ "$code" != 200 ] || break
+    sleep 1
+  done
+  [ "$code" = 200 ] || fail "/readyz: expected 200, got $code after $try tries"
+  pass "/readyz (200, try $try)"
 }
 
 step_emit() {
@@ -243,6 +247,18 @@ $run-spike-001 latency-p95"
   pass "simulation: one error-rate incident for the spike, one inactivity for the silence, none for normal traffic"
 }
 
+# The scheduled simulator sends one slot, and nothing when the day's cap is hit.
+step_simschedule() {
+  local log="$tmp/simschedule.log"
+  "$tmp/simschedule" -once >"$log" 2>&1 || fail "simschedule failed"
+  grep -q '"outcome":"sent"' "$log" || fail "simschedule: nothing sent"
+  wait_queue_empty
+  SIM_DAILY_CAP=1 "$tmp/simschedule" -once >"$log" 2>&1 || fail "simschedule over the cap: failed"
+  grep -q '"outcome":"over_cap"' "$log" || fail "simschedule over the cap: not refused"
+  step_queue_depth 0
+  pass "scheduled simulator sends a slot and stops at its daily cap"
+}
+
 step_unauthorized() {
   expect_code "POST without token" 401 -X POST -H 'Content-Type: application/json' -d '{}' "$base/v1/events"
 }
@@ -258,6 +274,7 @@ step_duplicates
 step_archive
 step_incident
 step_simulator
+step_simschedule
 step_unauthorized
 
 result=PASS
