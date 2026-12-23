@@ -264,6 +264,21 @@ curl -s 'localhost:8080/v1/incidents?status=open'   # status is optional: open o
 - **Limits.** At most 50 accounts, in id order; `truncated` says there are more, whose incidents are left out too. One
   build takes 1 + 3 × accounts DynamoDB requests and at most 5 s.
 
+## Dashboard
+
+The API serves a public page at `/` that shows the open incidents, the accounts and the recently resolved incidents.
+It is embedded in the binary (plain HTML, CSS and JavaScript, nothing from a CDN) and polls the
+[read API](#read-api) every 15 s while the tab is visible.
+
+Run `make dev`, then open <http://127.0.0.1:8080/>. To see an incident locally, keep `make dev` running and, in other
+terminals:
+
+```sh
+make worker                             # queue consumer
+make simulate ARGS="-scenario spike"
+make evaluator ARGS="-once"             # once the worker has caught up
+```
+
 ## Development
 
 ```sh

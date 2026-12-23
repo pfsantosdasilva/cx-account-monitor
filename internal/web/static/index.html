@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>CX Account Monitor</title>
+  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/assets/style.css">
+  <script src="/assets/app.js" defer></script>
+</head>
+<body>
+  <header>
+    <h1>CX Account Monitor</h1>
+    <p>Watches what customer accounts are doing and opens an incident before the customer has to complain.
+      All data on this page is simulated.</p>
+  </header>
+  <main>
+    <noscript><p class="notice">This dashboard needs JavaScript to load the accounts and incidents.</p></noscript>
+    <p id="notice" class="notice" aria-live="polite"></p>
+
+    <div id="live" hidden>
+      <dl class="summary">
+        <div><dt>Accounts</dt><dd id="count-accounts">–</dd></div>
+        <div><dt>Alerting</dt><dd id="count-alerting">–</dd></div>
+        <div><dt>Open incidents</dt><dd id="count-open">–</dd></div>
+        <div><dt>Last update</dt><dd id="updated">–</dd></div>
+      </dl>
+
+      <section aria-labelledby="open-title">
+        <h2 id="open-title">Open incidents</h2>
+        <p id="open-empty" class="empty">Loading…</p>
+        <ul id="open-list" class="incidents"></ul>
+      </section>
+
+      <section aria-labelledby="accounts-title">
+        <h2 id="accounts-title">Accounts</h2>
+        <p id="accounts-empty" class="empty">Loading…</p>
+        <div id="accounts-scroll" class="scroll" role="region" aria-labelledby="accounts-title" tabindex="0" hidden>
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Account</th>
+                <th scope="col">Status</th>
+                <th scope="col">Error rate</th>
+                <th scope="col">p95 latency</th>
+                <th scope="col">Events, last 5 min</th>
+                <th scope="col">Last seen</th>
+              </tr>
+            </thead>
+            <tbody id="accounts-body"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section aria-labelledby="resolved-title">
+        <h2 id="resolved-title">Recently resolved</h2>
+        <p id="resolved-empty" class="empty">Loading…</p>
+        <ul id="resolved-list" class="incidents"></ul>
+      </section>
+    </div>
+
+    <section aria-labelledby="demo-title">
+      <h2 id="demo-title">Demo schedule</h2>
+      <p>On the public demo, simulated traffic arrives in 5-minute batches. One account has an error and latency spike at 03, 09, 15 and
+        21 h UTC, and another goes silent at 06 and 18 h UTC.</p>
+    </section>
+  </main>
+  <footer>
+    <p><a href="https://github.com/pfsantosdasilva/cx-account-monitor">Source code on GitHub</a></p>
+  </footer>
+</body>
+</html>
