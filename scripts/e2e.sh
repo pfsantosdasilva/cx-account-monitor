@@ -276,6 +276,18 @@ step_simschedule() {
   pass "scheduled simulator sends a slot and stops at its daily cap"
 }
 
+# The dashboard page, with its policy, and its two assets.
+step_dashboard() {
+  local head asset
+  head="$(curl -fsS --max-time 10 -D - -o /dev/null "$base/" | tr -d '\r')" || fail "GET /: request failed"
+  grep -q '^HTTP/[0-9.]* 200' <<<"$head" && grep -qi '^content-type: text/html' <<<"$head" &&
+    grep -qi "^content-security-policy: .*script-src 'self'" <<<"$head" || fail "GET /: unexpected headers: $head"
+  pass "dashboard page (200, text/html, CSP)"
+  for asset in app.js style.css; do
+    expect_code "/assets/$asset" 200 "$base/assets/$asset"
+  done
+}
+
 step_unauthorized() {
   expect_code "POST without token" 401 -X POST -H 'Content-Type: application/json' -d '{}' "$base/v1/events"
 }
@@ -283,6 +295,7 @@ step_unauthorized() {
 start_stack
 start_api
 step_health
+step_dashboard
 step_emit
 step_queue_depth 5 # before the worker starts, so the API's messages are all still there
 start_worker

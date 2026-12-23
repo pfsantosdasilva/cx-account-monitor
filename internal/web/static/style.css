@@ -1,0 +1,82 @@
+:root {
+  color-scheme: light dark;
+  --bg: #ffffff;
+  --card: #f4f6f8;
+  --text: #1a1d21;
+  --muted: #505862;
+  --line: #d5dae0;
+  --link: #0b57d0;
+  --ok: #11662d;
+  --bad: #a3150f;
+  --warn: #7a4a00;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #121417;
+    --card: #1c2025;
+    --text: #e8eaed;
+    --muted: #adb5be;
+    --line: #373d45;
+    --link: #8ab4f8;
+    --ok: #7ee2a0;
+    --bad: #ff9a91;
+    --warn: #f5c56b;
+  }
+}
+
+* { box-sizing: border-box; }
+
+[hidden] { display: none !important; }
+
+body {
+  margin: 0 auto;
+  max-width: 62rem;
+  padding: 1rem;
+  background: var(--bg);
+  color: var(--text);
+  font: 1rem/1.5 system-ui, sans-serif;
+}
+
+h1 { font-size: 1.5rem; margin: 0 0 .25rem; }
+h2 { font-size: 1.15rem; margin: 1.75rem 0 .5rem; }
+p { margin: .25rem 0; }
+a { color: var(--link); }
+:focus-visible { outline: 3px solid var(--link); outline-offset: 2px; }
+
+.empty, .meta, header p, footer { color: var(--muted); }
+footer { margin-top: 2rem; border-top: 1px solid var(--line); padding-top: .5rem; }
+
+.notice { color: var(--warn); font-weight: 600; }
+.notice:not(:empty) { border: 1px solid currentColor; border-radius: .4rem; padding: .5rem .75rem; }
+
+.summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+  gap: .5rem;
+  margin: 1rem 0;
+}
+.summary div { background: var(--card); border-radius: .4rem; padding: .5rem .75rem; }
+.summary dt { color: var(--muted); font-size: .85rem; }
+.summary dd { margin: 0; font-size: 1.3rem; font-weight: 600; }
+
+.incidents { list-style: none; margin: 0; padding: 0; }
+.incidents li {
+  background: var(--card);
+  border-left: .3rem solid var(--line);
+  border-radius: .4rem;
+  margin-bottom: .5rem;
+  padding: .5rem .75rem;
+  overflow-wrap: anywhere;
+}
+.incidents li.severity-critical, .incidents li.severity-high { border-left-color: var(--bad); }
+.incidents li.severity-medium { border-left-color: var(--warn); }
+.badge { text-transform: uppercase; font-size: .8rem; font-weight: 700; margin-right: .5rem; }
+.meta { font-size: .9rem; }
+
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: .95rem; }
+th, td { border-bottom: 1px solid var(--line); padding: .4rem .6rem; text-align: left; white-space: nowrap; }
+thead th { color: var(--muted); font-size: .85rem; }
+.status-ok { color: var(--ok); }
+.status-alerting { color: var(--bad); font-weight: 700; }

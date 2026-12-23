@@ -11,6 +11,7 @@ import (
 
 	"github.com/pfsantosdasilva/cx-account-monitor/internal/queue"
 	"github.com/pfsantosdasilva/cx-account-monitor/internal/version"
+	"github.com/pfsantosdasilva/cx-account-monitor/internal/web"
 )
 
 // Checker probes one dependency. Check must return when ctx expires.
@@ -36,6 +37,9 @@ type Options struct {
 
 	// ReadModel serves GET /v1/accounts and /v1/incidents; they exist only when set.
 	ReadModel ReadModel
+
+	// Web serves the dashboard on web.Paths; they exist only when set.
+	Web http.Handler
 }
 
 type api struct {
@@ -78,6 +82,14 @@ func New(opts Options) http.Handler {
 	if opts.ReadModel != nil {
 		get("/v1/accounts", a.getAccounts)
 		get("/v1/incidents", a.getIncidents)
+	}
+	if opts.Web != nil {
+		for _, path := range web.Paths {
+			if path == "/" {
+				path = "/{$}" // the root only: other unknown paths stay a JSON 404
+			}
+			get(path, opts.Web.ServeHTTP)
+		}
 	}
 	mux.HandleFunc("/", notFound)
 	return mux

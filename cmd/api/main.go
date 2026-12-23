@@ -21,6 +21,7 @@ import (
 	"github.com/pfsantosdasilva/cx-account-monitor/internal/readmodel"
 	"github.com/pfsantosdasilva/cx-account-monitor/internal/store/dynamo"
 	"github.com/pfsantosdasilva/cx-account-monitor/internal/version"
+	"github.com/pfsantosdasilva/cx-account-monitor/internal/web"
 )
 
 func main() {
@@ -54,6 +55,7 @@ func run(logger *slog.Logger) error {
 		IngestToken: cfg.IngestToken,
 		ReadModel: readmodel.New(dynamo.NewMetrics(clients.DynamoDB, cfg.TableName),
 			dynamo.NewIncidents(clients.DynamoDB, cfg.TableName), logger),
+		Web: web.Handler(),
 	}))
 
 	if os.Getenv("AWS_LAMBDA_FUNCTION_NAME") != "" {
