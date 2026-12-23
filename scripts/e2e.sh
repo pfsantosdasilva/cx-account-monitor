@@ -245,6 +245,23 @@ $run-spike-001 error-rate
 $run-spike-001 latency-p95"
   [ "$got" = "$want" ] || fail "simulation: incidents opened: $got"
   pass "simulation: one error-rate incident for the spike, one inactivity for the silence, none for normal traffic"
+  step_read_api "$run-spike-001"
+}
+
+# The public reads, with no token. Polled because a snapshot is cached for 10s.
+step_read_api() { # alerting account
+  local accounts incidents
+  for _ in $(seq 15); do
+    accounts="$(curl -fs --max-time 10 "$base/v1/accounts")" || fail "GET /v1/accounts failed"
+    incidents="$(curl -fs --max-time 10 "$base/v1/incidents?status=open")" || fail "GET /v1/incidents failed"
+    if jq -e --arg a "$1" 'any(.accounts[]; .account_id == $a and .status == "alerting")' <<<"$accounts" >/dev/null &&
+      jq -e --arg a "$1" 'any(.incidents[]; .account_id == $a and .rule_id == "error-rate")' <<<"$incidents" >/dev/null; then
+      pass "public reads show the spike account as alerting, with its open incident"
+      return
+    fi
+    sleep 1
+  done
+  fail "read API: $1 not alerting with an open error-rate incident"
 }
 
 # The scheduled simulator sends one slot, and nothing when the day's cap is hit.
