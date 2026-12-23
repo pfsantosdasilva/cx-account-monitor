@@ -264,6 +264,22 @@ curl -s 'localhost:8080/v1/incidents?status=open'   # status is optional: open o
 - **Limits.** At most 50 accounts, in id order; `truncated` says there are more, whose incidents are left out too. One
   build takes 1 + 3 × accounts DynamoDB requests and at most 5 s.
 
+## Analytics API
+
+A public, read-only ranking of the accounts with the most errors over a range of UTC days.
+
+```sh
+curl -s 'localhost:8080/v1/analytics/top-errors?from=2026-01-01&to=2026-01-02'
+# {"generated_at":"2026-01-02T12:00:00Z","from":"2026-01-01","to":"2026-01-02",
+#  "accounts":[{"account_id":"acct-sim-001","errors":20,"total":40}]}
+```
+
+- **Limits.** `from` and `to` are both required and inclusive: at most 8 days, `to` no later than today and `from` no
+  earlier than 8 days ago. At most 10 accounts.
+- **Cache.** Each range is cached in memory for 60 s (per running instance).
+- **Daily cap.** Each uncached query uses one unit of `ANALYTICS_DAILY_CAP` (default 500, 1 to 5000). Once it is used
+  up, uncached ranges get `429 daily_limit_reached`, with `Retry-After` set to the next UTC midnight.
+
 ## Dashboard
 
 The API serves a public page at `/` that shows the open incidents, the accounts and the recently resolved incidents.

@@ -38,6 +38,9 @@ type Options struct {
 	// ReadModel serves GET /v1/accounts and /v1/incidents; they exist only when set.
 	ReadModel ReadModel
 
+	// Analytics serves GET /v1/analytics/top-errors; it exists only when set.
+	Analytics Analytics
+
 	// Web serves the dashboard on web.Paths; they exist only when set.
 	Web http.Handler
 }
@@ -82,6 +85,9 @@ func New(opts Options) http.Handler {
 	if opts.ReadModel != nil {
 		get("/v1/accounts", a.getAccounts)
 		get("/v1/incidents", a.getIncidents)
+	}
+	if opts.Analytics != nil {
+		get("/v1/analytics/top-errors", a.getTopErrors)
 	}
 	if opts.Web != nil {
 		for _, path := range web.Paths {

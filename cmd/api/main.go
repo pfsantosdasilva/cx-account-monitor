@@ -13,6 +13,7 @@ import (
 
 	"github.com/aws/aws-lambda-go/lambda"
 
+	"github.com/pfsantosdasilva/cx-account-monitor/internal/analytics"
 	"github.com/pfsantosdasilva/cx-account-monitor/internal/awsx"
 	"github.com/pfsantosdasilva/cx-account-monitor/internal/config"
 	"github.com/pfsantosdasilva/cx-account-monitor/internal/httpapi"
@@ -55,6 +56,8 @@ func run(logger *slog.Logger) error {
 		IngestToken: cfg.IngestToken,
 		ReadModel: readmodel.New(dynamo.NewMetrics(clients.DynamoDB, cfg.TableName),
 			dynamo.NewIncidents(clients.DynamoDB, cfg.TableName), logger),
+		Analytics: analytics.New(dynamo.NewMetrics(clients.DynamoDB, cfg.TableName),
+			dynamo.NewAnalyticsBudget(clients.DynamoDB, cfg.TableName), cfg.AnalyticsDailyCap, logger),
 		Web: web.Handler(),
 	}))
 

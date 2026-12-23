@@ -11,12 +11,14 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 )
 
-// Items of the daily budget of the scheduled simulator:
+// Items of the daily budgets, one per user so that no two share a counter:
 //
-//	pk=BUDGET#<day> sk=SIM    events reserved on one UTC day
+//	pk=BUDGET#<day> sk=SIM          events the scheduled simulator reserved on one UTC day
+//	pk=BUDGET#<day> sk=ANALYTICS    ranking queries the API reserved on one UTC day
 const (
 	prefixBudget = "BUDGET#"
 	skBudget     = "SIM"
+	skAnalytics  = "ANALYTICS"
 	// budgetTTL is counted from the start of the day: the item goes 2 days
 	// after its day is over.
 	budgetTTL = 3 * 24 * time.Hour
@@ -27,18 +29,24 @@ type BudgetAPI interface {
 	UpdateItem(ctx context.Context, in *dynamodb.UpdateItemInput, opts ...func(*dynamodb.Options)) (*dynamodb.UpdateItemOutput, error)
 }
 
-// Budget caps how many events may be sent on a UTC day.
+// Budget caps how many units (events, queries) may be used on a UTC day.
 type Budget struct {
 	client BudgetAPI
 	table  string
+	sk     string
 }
 
-// NewBudget returns the budget kept in table.
+// NewBudget returns the simulator's budget kept in table.
 func NewBudget(client BudgetAPI, table string) *Budget {
-	return &Budget{client: client, table: table}
+	return &Budget{client: client, table: table, sk: skBudget}
 }
 
-// Reserve takes n events from the budget of the UTC day of at, all or nothing:
+// NewAnalyticsBudget returns the budget of the analytics queries kept in table.
+func NewAnalyticsBudget(client BudgetAPI, table string) *Budget {
+	return &Budget{client: client, table: table, sk: skAnalytics}
+}
+
+// Reserve takes n units from the budget of the UTC day of at, all or nothing:
 // false means the day's total would pass limit. The check and the addition are
 // one conditional write, so concurrent runs cannot pass it together.
 func (b *Budget) Reserve(ctx context.Context, at time.Time, n, limit int) (bool, error) {
@@ -52,7 +60,7 @@ func (b *Budget) Reserve(ctx context.Context, at time.Time, n, limit int) (bool,
 	day := at.UTC().Truncate(24 * time.Hour)
 	_, err := b.client.UpdateItem(ctx, &dynamodb.UpdateItemInput{
 		TableName:                aws.String(b.table),
-		Key:                      key(prefixBudget+day.Format(time.DateOnly), skBudget),
+		Key:                      key(prefixBudget+day.Format(time.DateOnly), b.sk),
 		UpdateExpression:         aws.String("ADD #used :n SET #ttl = :ttl"),
 		ConditionExpression:      aws.String("attribute_not_exists(#used) OR #used <= :room"),
 		ExpressionAttributeNames: map[string]string{"#used": "used", "#ttl": AttrTTL},

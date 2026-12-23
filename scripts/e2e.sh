@@ -31,6 +31,7 @@ export ALERT_RULES="" INCIDENT_COOLDOWN=30m
 # Events stay on the local queue: never a real bus.
 export EVENT_BUS_NAME=""
 export SIM_DAILY_CAP=3000
+export ANALYTICS_DAILY_CAP=500
 api_pid=""
 worker_pid=""
 result=FAIL
@@ -189,6 +190,19 @@ step_incident() {
   [ "$opened" = 1 ] || fail "incidents: $opened error-rate incidents opened over two runs, want 1"
   pass "two evaluator runs over one spike opened one incident"
   step_announced "$spike"
+  step_analytics "$spike"
+}
+
+step_analytics() { # account
+  local day today reply url="$base/v1/analytics/top-errors"
+  today="$(date -u +%F)"
+  day="$(date -u -d '2 minutes ago' +%F)" # the spike's day, today except just after midnight
+  reply="$(curl -fs --max-time 10 "$url?from=$day&to=$today")" || fail "analytics: request failed"
+  jq -e --arg a "$1" 'any(.accounts[]; .account_id == $a)' <<<"$reply" >/dev/null ||
+    fail "analytics: $1 not listed: $reply"
+  pass "analytics lists the spike account"
+  expect_code "analytics with reversed dates" 400 \
+    "$url?from=$today&to=$(date -u -d yesterday +%F)"
 }
 
 # Takes every message off the local bus queue, one envelope per line.
