@@ -4,7 +4,7 @@ VERSION_PKG := github.com/pfsantosdasilva/cx-account-monitor/internal/version.Ve
 GOBIN := $(shell go env GOPATH)/bin
 export PATH := $(PATH):$(GOBIN)
 
-.PHONY: help fmt fmt-fix lint test test-integration build vuln dev worker evaluator metrics emit-telemetry simulate e2e down clean
+.PHONY: help fmt fmt-fix lint test test-integration build vuln dev worker evaluator sim-schedule metrics emit-telemetry simulate e2e down clean
 
 help: ## Show targets
 	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "%-16s %s\n", $$1, $$2}'
@@ -43,6 +43,12 @@ evaluator: ## Start the compose stack and evaluate the alert rules every minute 
 	@envfile=.env; [ -f $$envfile ] || envfile=.env.example; \
 	unset AWS_PROFILE AWS_SESSION_TOKEN; \
 	set -a; . ./$$envfile; set +a; go run ./cmd/localsetup && go run -ldflags "-X $(VERSION_PKG)=$(VERSION)" ./cmd/evaluator $(ARGS)
+
+sim-schedule: ## Start the compose stack and send the last slot of demo traffic to the queue
+	docker compose up -d --wait
+	@envfile=.env; [ -f $$envfile ] || envfile=.env.example; \
+	unset AWS_PROFILE AWS_SESSION_TOKEN; \
+	set -a; . ./$$envfile; set +a; go run ./cmd/localsetup && go run -ldflags "-X $(VERSION_PKG)=$(VERSION)" ./cmd/simschedule $(or $(ARGS),-once)
 
 metrics: ## Print the local metrics of an account (ARGS="-account acct-demo-001")
 	@envfile=.env; [ -f $$envfile ] || envfile=.env.example; \

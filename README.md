@@ -96,6 +96,26 @@ make simulate ARGS="-scenario silent -prefix acct-quiet-"
 make evaluator ARGS="-once"             # once the worker has caught up
 ```
 
+### Scheduled demo traffic
+
+`cmd/simschedule` is a Lambda entry point meant to run every 5 minutes (the schedule itself is not deployed yet). A run
+sends the last complete 5-minute slot of four accounts (`acct-demo-sim-001`…`004`) straight to the telemetry
+queue. The traffic is a pure function of the clock:
+
+- all accounts send 2 events per slot;
+- at 03, 09, 15 and 21 h UTC, account 001 spikes (8 events a minute, half failing, all slow) for 10 minutes;
+- at 06 and 18 h UTC, account 002 is silent for 40 minutes.
+
+A repeated slot (retry, duplicate schedule) has the same event ids, so the worker counts it once. Locally,
+`make sim-schedule` sends one slot.
+
+**Daily cap:** before sending, a run reserves its events in DynamoDB; `SIM_DAILY_CAP` (default 3000, at most 10000)
+bounds what is sent on a UTC day, and a full schedule needs 2576. A run over the cap sends nothing. A failed publish
+keeps its reservation, so the cap holds even with retries.
+
+**Cost:** an event takes about 9 write units, so 3,000 a day is about 90,000 events a month, roughly US$ 0.50 (an
+estimate, not verified on AWS).
+
 ## How events are processed
 
 The API puts one message per event on the queue. In another terminal, with `make dev` running, `make worker`
