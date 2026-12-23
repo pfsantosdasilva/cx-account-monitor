@@ -76,3 +76,17 @@ func TestBudgetWrite(t *testing.T) {
 		t.Error("no condition")
 	}
 }
+
+func TestBudgetKeysDiffer(t *testing.T) {
+	fake := &budgetFake{}
+	at := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
+	for _, b := range []*Budget{NewBudget(fake, "test-table"), NewAnalyticsBudget(fake, "test-table")} {
+		if _, err := b.Reserve(context.Background(), at, 1, 10); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sim, analytics := stringAttr(fake.calls[0].Key, AttrSK), stringAttr(fake.calls[1].Key, AttrSK)
+	if sim != "SIM" || analytics != "ANALYTICS" {
+		t.Errorf("sort keys %q and %q", sim, analytics)
+	}
+}

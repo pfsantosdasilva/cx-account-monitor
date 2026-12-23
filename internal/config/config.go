@@ -30,6 +30,12 @@ const (
 	maxSimDailyCap     = 10000
 )
 
+// The bounds of ANALYTICS_DAILY_CAP, a cost guard too.
+const (
+	defaultAnalyticsDailyCap = 500
+	maxAnalyticsDailyCap     = 5000
+)
+
 var (
 	regionRe    = regexp.MustCompile(`^[a-z]{2}(-[a-z]+)+-[0-9]$`)
 	tableNameRe = regexp.MustCompile(`^[A-Za-z0-9_.-]{3,255}$`)
@@ -59,16 +65,27 @@ type Config struct {
 	// IngestToken authenticates POST /v1/events. It is a secret: never log it.
 	// Only LoadAPI sets it, so no other binary holds it.
 	IngestToken string
+	// AnalyticsDailyCap is the most analytics queries run on one UTC day. Only
+	// LoadAPI sets it.
+	AnalyticsDailyCap int
 }
 
 // LoadAPI is Load plus the settings only the HTTP API needs: it requires
-// INGEST_TOKEN.
+// INGEST_TOKEN, and reads ANALYTICS_DAILY_CAP.
 func LoadAPI(getenv func(string) string) (Config, error) {
 	c, err := Load(getenv)
 	c.IngestToken = strings.TrimSpace(getenv("INGEST_TOKEN"))
 	if len(c.IngestToken) < minTokenLen {
 		// The value is a secret, so it is not part of the message.
 		err = errors.Join(err, fmt.Errorf("INGEST_TOKEN is required, at least %d characters", minTokenLen))
+	}
+	c.AnalyticsDailyCap = defaultAnalyticsDailyCap
+	if v := strings.TrimSpace(getenv("ANALYTICS_DAILY_CAP")); v != "" {
+		n, parseErr := strconv.Atoi(v)
+		if parseErr != nil || n < 1 || n > maxAnalyticsDailyCap {
+			err = errors.Join(err, fmt.Errorf("ANALYTICS_DAILY_CAP %q must be a number from 1 to %d", v, maxAnalyticsDailyCap))
+		}
+		c.AnalyticsDailyCap = n
 	}
 	return c, err
 }

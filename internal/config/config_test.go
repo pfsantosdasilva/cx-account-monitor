@@ -68,6 +68,7 @@ func TestLoadAPI(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			tt.want.AnalyticsDailyCap = 500 // the default, in every case here
 			if got != tt.want {
 				t.Fatalf("got %+v, want %+v", got, tt.want)
 			}
