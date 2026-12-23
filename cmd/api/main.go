@@ -18,6 +18,8 @@ import (
 	"github.com/pfsantosdasilva/cx-account-monitor/internal/httpapi"
 	"github.com/pfsantosdasilva/cx-account-monitor/internal/lambdahttp"
 	"github.com/pfsantosdasilva/cx-account-monitor/internal/queue"
+	"github.com/pfsantosdasilva/cx-account-monitor/internal/readmodel"
+	"github.com/pfsantosdasilva/cx-account-monitor/internal/store/dynamo"
 	"github.com/pfsantosdasilva/cx-account-monitor/internal/version"
 )
 
@@ -50,6 +52,8 @@ func run(logger *slog.Logger) error {
 		Logger:      logger,
 		Publisher:   queue.NewSQS(clients.SQS, cfg.TelemetryQueueName, cfg.TelemetryQueueURL),
 		IngestToken: cfg.IngestToken,
+		ReadModel: readmodel.New(dynamo.NewMetrics(clients.DynamoDB, cfg.TableName),
+			dynamo.NewIncidents(clients.DynamoDB, cfg.TableName), logger),
 	}))
 
 	if os.Getenv("AWS_LAMBDA_FUNCTION_NAME") != "" {

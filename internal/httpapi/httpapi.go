@@ -33,6 +33,9 @@ type Options struct {
 	IngestToken    string           // bearer token of POST /v1/events
 	PublishTimeout time.Duration    // default 5s
 	Now            func() time.Time // default time.Now
+
+	// ReadModel serves GET /v1/accounts and /v1/incidents; they exist only when set.
+	ReadModel ReadModel
 }
 
 type api struct {
@@ -71,6 +74,10 @@ func New(opts Options) http.Handler {
 	if opts.Publisher != nil {
 		mux.HandleFunc("POST /v1/events", a.postEvents)
 		mux.HandleFunc("/v1/events", methodNotAllowed("POST"))
+	}
+	if opts.ReadModel != nil {
+		get("/v1/accounts", a.getAccounts)
+		get("/v1/incidents", a.getIncidents)
 	}
 	mux.HandleFunc("/", notFound)
 	return mux

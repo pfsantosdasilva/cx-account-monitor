@@ -241,6 +241,29 @@ Each opened incident is announced as [`incident.detected`](contracts/events/inci
 Locally the events go to the `cx-account-monitor-bus-out` queue of ElasticMQ, in the envelope EventBridge would
 deliver. A stack started before this queue was added needs `make down` once.
 
+## Read API
+
+Two public, read-only endpoints (no token; the data is synthetic) for a dashboard that polls about every 15 s.
+
+```sh
+curl -s localhost:8080/v1/accounts
+# {"generated_at":"2026-01-02T12:00:00Z","truncated":false,"accounts":[{"account_id":"acct-sim-001",
+#  "status":"alerting","last_seen_at":"2026-01-02T11:59:58Z","inactive_seconds":2,"events_total":80,"open_incidents":1,
+#  "window":{"minutes":5,"total":40,"errors":20,"error_rate":0.5,"p95_latency_ms":5000}}]}
+
+curl -s 'localhost:8080/v1/incidents?status=open'   # status is optional: open or resolved
+# {"generated_at":"2026-01-02T12:00:00Z","truncated":false,"incidents":[{"id":"INC-…","account_id":"acct-sim-001",
+#  "rule_id":"error-rate","severity":"high","status":"open","summary":"…","value":0.5,
+#  "opened_at":"2026-01-02T11:59:00Z","resolved_at":null}]}
+```
+
+- `window` covers the last 5 complete minutes. Accounts are `alerting` while they have an open incident, and incidents
+  are listed open first, then newest first.
+- **Cache.** Both endpoints read one in-memory snapshot, rebuilt at most every 10 s (per running instance) by one
+  request at a time. If a rebuild fails, the last snapshot is served while it is under 60 s old, then `503`.
+- **Limits.** At most 50 accounts, in id order; `truncated` says there are more, whose incidents are left out too. One
+  build takes 1 + 3 × accounts DynamoDB requests and at most 5 s.
+
 ## Development
 
 ```sh
