@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strconv"
 	"strings"
 	"time"
 
@@ -18,6 +19,9 @@ import (
 const (
 	recordTimeout  = 5 * time.Second  // the writes of one event
 	archiveTimeout = 10 * time.Second // the one archive write of a batch
+
+	// attrSentTimestamp is the SQS attribute with the queueing time, in Unix ms.
+	attrSentTimestamp = "SentTimestamp"
 )
 
 // Handler processes SQS batches of telemetry events, one event per message.
@@ -51,7 +55,7 @@ func (h *Handler) Handle(ctx context.Context, ev events.SQSEvent) (events.SQSEve
 	var valid []telemetry.Event
 	var validIDs []string // message ids of valid
 	for _, m := range ev.Records {
-		e, err := parse(m.Body, now())
+		e, err := parse(m.Body, sentAt(m, now()))
 		if err != nil {
 			dropped++
 			logger.WarnContext(ctx, "dropping invalid message", "message_id", m.MessageId, "error", err.Error())
@@ -90,8 +94,19 @@ func (h *Handler) Handle(ctx context.Context, ev events.SQSEvent) (events.SQSEve
 	return events.SQSEventResponse{BatchItemFailures: failures}, nil
 }
 
-// parse returns the single valid event of a message body.
-func parse(body string, now time.Time) (telemetry.Event, error) {
+// sentAt returns when the message was queued, or fallback if SQS did not say.
+// The time window of an event is checked against it: an event that was valid
+// when it was accepted stays valid however long it waits in a backlog.
+func sentAt(m events.SQSMessage, fallback time.Time) time.Time {
+	ms, err := strconv.ParseInt(m.Attributes[attrSentTimestamp], 10, 64)
+	if err != nil || ms <= 0 {
+		return fallback
+	}
+	return time.UnixMilli(ms)
+}
+
+// parse returns the single event of a message body, valid at the given time.
+func parse(body string, at time.Time) (telemetry.Event, error) {
 	decoded, err := telemetry.Decode(strings.NewReader(body))
 	if err != nil {
 		return telemetry.Event{}, err
@@ -99,5 +114,5 @@ func parse(body string, now time.Time) (telemetry.Event, error) {
 	if len(decoded) != 1 {
 		return telemetry.Event{}, errors.New("message must hold exactly one event")
 	}
-	return decoded[0], decoded[0].Validate(now)
+	return decoded[0], decoded[0].Validate(at)
 }
