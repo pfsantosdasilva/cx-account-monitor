@@ -297,12 +297,46 @@ make simulate ARGS="-scenario spike"
 make evaluator ARGS="-once"             # once the worker has caught up
 ```
 
+## Load test
+
+`make load` runs the built API, worker and evaluator against a fresh local stack and removes it afterwards. It needs
+Docker, `curl` and free ports, and refuses to start if the API port or the compose stack is already in use. A run took
+about 2 to 3 minutes on the machine below. It fails only when an invariant breaks; times and rates are reported,
+never asserted.
+
+| Phase | What it does | Must hold |
+| --- | --- | --- |
+| 1. Backlog | Sends 200 events/s for 10 s over 20 accounts, with no worker running. | No failed request; queue depth equals the accepted events. |
+| 2. Drain | Starts one worker and times it until the queue is empty. | The accounts' stored totals add up to the accepted events; no dead letters. |
+| 3. False silence | Queues fresh events of an account last seen 20 minutes ago, and evaluates before and after the drain. | An `inactivity` incident opens, then resolves. |
+| 4. Evaluator | Adds 300 active accounts and times one `evaluator -once`. | Every account is evaluated, none fails. |
+
+Results of one run on a 2-core laptop with 3.7 GB of RAM, with DynamoDB Local and ElasticMQ on the same machine:
+
+| Measure | Result |
+| --- | --- |
+| Backlog | 2000 events accepted at 198.1 events/s (200 asked), 0 failed, queue depth 2000 |
+| Drain, one worker | 2000 events in 36.0 s (55 events/s), 2000 stored, 0 dead letters |
+| False silence | incident opened with 10 events still queued, resolved after the drain |
+| One evaluator run | 321 accounts in 1.9 s (6.0 ms per account, including process start) |
+
+**These are local numbers. They say nothing about the throughput or latency of the service on AWS**, where nothing
+has been measured.
+
+- **A backlog can raise false alarms.** Phase 3 shows the [limitation of the evaluator](#incidents): last-seen moves
+  only when the worker processes an event, so an account whose new events are still queued looks silent. The incident
+  resolves on the first run after the worker catches up.
+- **The evaluator has a time limit.** It judges accounts one after another and a run stops evaluating after 40 s
+  (publishing the pending events then has 10 s more). The next run starts from the first account again, so with a fleet
+  too large for one run the last accounts would never be judged.
+
 ## Development
 
 ```sh
 make fmt lint test build
 make test-integration   # against the compose stack
 make e2e                # end to end: API, queue, worker, metrics, incidents and events; stop `make dev` first
+make load               # local load test, see above; stop `make dev` first
 ```
 
 ## License
