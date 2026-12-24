@@ -4,7 +4,11 @@ VERSION_PKG := github.com/pfsantosdasilva/cx-account-monitor/internal/version.Ve
 GOBIN := $(shell go env GOPATH)/bin
 export PATH := $(PATH):$(GOBIN)
 
-.PHONY: help fmt fmt-fix lint test test-integration build vuln dev worker evaluator sim-schedule metrics emit-telemetry simulate e2e load down clean
+# Needs an AWS login (AWS_PROFILE). Applied by the owner from a laptop, never by CI.
+AWS_REGION ?= us-east-1
+TFB := terraform -chdir=infra/bootstrap
+
+.PHONY: help fmt fmt-fix lint test test-integration build vuln dev worker evaluator sim-schedule metrics emit-telemetry simulate e2e load down clean tf-fmt tf-validate tf-test bootstrap-init bootstrap-plan bootstrap-apply
 
 help: ## Show targets
 	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "%-16s %s\n", $$1, $$2}'
@@ -80,3 +84,26 @@ vuln: ## Known-vulnerability scan
 
 clean: ## Remove build output
 	rm -rf dist coverage.out
+
+tf-fmt: ## terraform fmt -check on infra/
+	terraform fmt -check -recursive infra
+
+tf-validate: ## Validate the Terraform code (no AWS access)
+	$(TFB) init -backend=false -input=false
+	$(TFB) validate
+
+tf-test: tf-validate ## Test the IAM policies offline (no AWS access)
+	$(TFB) test
+
+bootstrap-init: ## terraform init of infra/bootstrap with the account's state bucket
+	@account="$$(aws sts get-caller-identity --query Account --output text)" || exit 1; \
+	$(TFB) init -input=false -backend-config=bucket="paulofsantos-tfstate-$$account" -backend-config=region=$(AWS_REGION)
+
+bootstrap-plan: bootstrap-init ## Plan the GitHub Actions roles (read-only)
+	@mkdir -p dist
+	$(TFB) plan -input=false -out=../../dist/bootstrap.plan
+
+bootstrap-apply: ## Apply the saved bootstrap plan (interactive, owner only, never in CI)
+	@test -f dist/bootstrap.plan || { echo "run make bootstrap-plan first"; exit 1; }
+	@read -p "Apply dist/bootstrap.plan to the AWS account? [y/N] " a; [ "$$a" = y ] || { echo aborted; exit 1; }
+	$(TFB) apply -input=false ../../dist/bootstrap.plan

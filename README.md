@@ -31,7 +31,8 @@ flowchart LR
   table --> api
 ```
 
-The API, worker, evaluator and simulator are separate Lambda functions; the infrastructure code is still to come.
+The API, worker, evaluator and simulator are separate Lambda functions. Of the infrastructure code, only the
+[deployment roles](#deployment-roles) are written so far.
 
 | Decision | Why | Price |
 | --- | --- | --- |
@@ -404,12 +405,28 @@ from list prices).
   (publishing the pending events then has 10 s more). The next run starts from the first account again, so with a fleet
   too large for one run the last accounts would never be judged.
 
+## Deployment roles
+
+`infra/bootstrap` defines the two IAM roles GitHub Actions uses through OIDC, so no AWS key is stored anywhere. The
+owner applies it by hand (`make bootstrap-plan`, then `make bootstrap-apply`, with `AWS_PROFILE` set); CI never does.
+It has not been applied yet.
+
+| Role | Used by | Can |
+| --- | --- | --- |
+| `cx-account-monitor-deploy` | Jobs approved for the `prod` environment | Manage this project's resources, matched by name prefix where AWS allows it. |
+| `cx-account-monitor-plan` | Pull requests | Read configuration. Secrets, table items, messages, log events and other projects' files are denied. |
+
+Every role the pipeline creates must carry a permissions boundary that lists the most a function may do, so a
+compromised pipeline cannot give itself administrator rights. It cannot change its own roles, the boundary or the
+bootstrap state either. `make tf-test` checks these rules offline.
+
 ## Development
 
 ```sh
 make fmt lint test build
 make test-integration   # against the compose stack
 make e2e                # end to end: API, queue, worker, metrics, incidents and events; stop `make dev` first
+make tf-fmt tf-test     # Terraform format, validation and policy tests; no AWS access
 make load               # local load test, see above; stop `make dev` first
 ```
 
