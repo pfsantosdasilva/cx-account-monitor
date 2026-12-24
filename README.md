@@ -121,8 +121,8 @@ estimate, not verified on AWS).
 The API puts one message per event on the queue. In another terminal, with `make dev` running, `make worker`
 consumes it and `make metrics ARGS="-account acct-demo-001"` prints what was stored.
 
-For each event the worker writes, in one DynamoDB transaction, a dedupe marker (`event_id`, kept 8 days: longer
-than the window in which an event is accepted), the account's bucket for the minute of `occurred_at` (totals,
+For each event the worker writes, in one DynamoDB transaction, a dedupe marker (`event_id`, kept 12 days: longer
+than the 7 days in which an event is accepted plus the 4 days a message can wait in the queue), the account's bucket for the minute of `occurred_at` (totals,
 errors, latency histogram, kept 48 h after that minute), the account's totals for the UTC day of `occurred_at`
 and the account's event count. Then it archives the raw events of the batch.
 
@@ -130,6 +130,8 @@ and the account's event count. Then it archives the raw events of the batch.
   nothing is counted twice.
 - **Out-of-order** events go to the minute in which they happened, not the minute they arrived, and the account's
   last-seen time only moves forward.
+- **Backlogs** lose nothing: the age limit of an event is checked against the time it was queued, not the time the
+  worker gets to it.
 - **Failures** are retried per message: only the failed ones of a batch return to the queue, and after 3 receives
   they move to the dead-letter queue. Messages that can never be valid are logged and dropped.
 

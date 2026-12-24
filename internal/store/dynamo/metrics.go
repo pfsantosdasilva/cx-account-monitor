@@ -36,9 +36,13 @@ const (
 	skMeta        = "META"
 	gsiAccounts   = "ACCOUNTS" // the one partition of the account index
 
+	// maxQueueTime is how long a message can wait in the telemetry queue: the
+	// default SQS retention, 4 days.
+	maxQueueTime = 4 * 24 * time.Hour
 	// dedupeTTL must outlive the window in which an event is accepted
-	// (telemetry.MaxAge, 7 days), or a resent event would be counted again.
-	dedupeTTL = telemetry.MaxAge + 24*time.Hour
+	// (telemetry.MaxAge, 7 days) plus the time its copy can wait in the queue,
+	// or a resent event would be counted again. One day is margin.
+	dedupeTTL = telemetry.MaxAge + maxQueueTime + 24*time.Hour
 	minuteTTL = 48 * time.Hour
 	// dayTTL is counted from the start of the day. It keeps a full "last week"
 	// readable (the day itself, 7 more) with one day of margin.

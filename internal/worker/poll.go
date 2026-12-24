@@ -9,6 +9,7 @@ import (
 	"github.com/aws/aws-lambda-go/events"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
+	"github.com/aws/aws-sdk-go-v2/service/sqs/types"
 )
 
 const (
@@ -56,6 +57,8 @@ func (p *Poller) PollOnce(ctx context.Context) error {
 		QueueUrl:            aws.String(p.QueueURL),
 		MaxNumberOfMessages: maxMessages,
 		WaitTimeSeconds:     waitSeconds,
+		// Lambda always passes it; a direct receive has to ask.
+		MessageSystemAttributeNames: []types.MessageSystemAttributeName{types.MessageSystemAttributeNameSentTimestamp},
 	})
 	if err != nil {
 		return fmt.Errorf("sqs receive message: %w", err)
@@ -70,6 +73,7 @@ func (p *Poller) PollOnce(ctx context.Context) error {
 			MessageId:     aws.ToString(m.MessageId),
 			ReceiptHandle: aws.ToString(m.ReceiptHandle),
 			Body:          aws.ToString(m.Body),
+			Attributes:    m.Attributes,
 		}
 	}
 	// Shutdown must not interrupt a batch half way; every call has its own timeout.

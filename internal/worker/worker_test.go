@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -105,6 +106,40 @@ func TestHandleMixedBatch(t *testing.T) {
 	}
 	if want := []string{"first", "queued", "last"}; !slices.Equal(rec.recorded, want) {
 		t.Errorf("recorded = %v, want %v", rec.recorded, want)
+	}
+}
+
+func TestHandleChecksAgeAtQueueingTime(t *testing.T) {
+	const day = 24 * time.Hour
+	ms := func(at time.Time) string { return strconv.FormatInt(at.UnixMilli(), 10) }
+	tests := []struct {
+		name     string
+		occurred time.Time
+		sent     string // SentTimestamp; empty: not set
+		want     bool   // recorded
+	}{
+		{"valid when queued, too old now", testNow.Add(-9 * day), ms(testNow.Add(-3 * day)), true},
+		{"already too old when queued", testNow.Add(-9 * day), ms(testNow.Add(-day)), false},
+		{"in the future when queued", testNow, ms(testNow.Add(-day)), false},
+		{"no timestamp: checked against now", testNow.Add(-8 * day), "", false},
+		{"bad timestamp: checked against now", testNow.Add(-8 * day), "soon", false},
+		{"bad timestamp, recent event", testNow, "0", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h, rec := newHandler(nil)
+			m := events.SQSMessage{MessageId: "a", Body: body(t, "event", tt.occurred)}
+			if tt.sent != "" {
+				m.Attributes = map[string]string{"SentTimestamp": tt.sent}
+			}
+			resp, err := h.Handle(context.Background(), events.SQSEvent{Records: []events.SQSMessage{m}})
+			if err != nil || len(resp.BatchItemFailures) != 0 {
+				t.Fatalf("err = %v, failures = %v", err, resp.BatchItemFailures)
+			}
+			if got := len(rec.recorded) == 1; got != tt.want {
+				t.Errorf("recorded = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }
 
