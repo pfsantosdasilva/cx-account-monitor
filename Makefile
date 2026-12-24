@@ -7,6 +7,9 @@ export PATH := $(PATH):$(GOBIN)
 # Needs an AWS login (AWS_PROFILE). Applied by the owner from a laptop, never by CI.
 AWS_REGION ?= us-east-1
 TFB := terraform -chdir=infra/bootstrap
+TF_ROOTS := infra/bootstrap infra
+# One download of the providers for both roots.
+export TF_PLUGIN_CACHE_DIR ?= $(HOME)/.terraform.d/plugin-cache
 
 .PHONY: help fmt fmt-fix lint test test-integration build vuln dev worker evaluator sim-schedule metrics emit-telemetry simulate e2e load down clean tf-fmt tf-validate tf-test bootstrap-init bootstrap-plan bootstrap-apply
 
@@ -85,17 +88,24 @@ vuln: ## Known-vulnerability scan
 clean: ## Remove build output
 	rm -rf dist coverage.out
 
-tf-fmt: ## terraform fmt -check on infra/
+$(TF_PLUGIN_CACHE_DIR):
+	mkdir -p $@
+
+tf-fmt: | $(TF_PLUGIN_CACHE_DIR) ## terraform fmt -check on infra/
 	terraform fmt -check -recursive infra
 
-tf-validate: ## Validate the Terraform code (no AWS access)
-	$(TFB) init -backend=false -input=false
-	$(TFB) validate
+# One root at a time: the provider cache does not support concurrent inits.
+tf-validate: | $(TF_PLUGIN_CACHE_DIR) ## Validate the Terraform code (no AWS access)
+	for root in $(TF_ROOTS); do \
+		terraform -chdir=$$root init -backend=false -input=false && terraform -chdir=$$root validate || exit 1; \
+	done
 
-tf-test: tf-validate ## Test the IAM policies offline (no AWS access)
-	$(TFB) test
+tf-test: $(TF_ROOTS:%=tf-test/%) ## Test the Terraform code offline (no AWS access; -j2 runs both roots at once)
 
-bootstrap-init: ## terraform init of infra/bootstrap with the account's state bucket
+tf-test/%: tf-validate
+	terraform -chdir=$* test
+
+bootstrap-init: | $(TF_PLUGIN_CACHE_DIR) ## terraform init of infra/bootstrap with the account's state bucket
 	@account="$$(aws sts get-caller-identity --query Account --output text)" || exit 1; \
 	$(TFB) init -input=false -backend-config=bucket="paulofsantos-tfstate-$$account" -backend-config=region=$(AWS_REGION)
 

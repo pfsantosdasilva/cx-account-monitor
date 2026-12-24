@@ -64,7 +64,7 @@ jobs:
       - name: Format
         run: make tf-fmt
       - name: Validate and test
-        run: make tf-test
+        run: make -j2 tf-test
 
   secrets:
     runs-on: ubuntu-latest
