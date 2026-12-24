@@ -31,8 +31,8 @@ flowchart LR
   table --> api
 ```
 
-The API, worker, evaluator and simulator are separate Lambda functions. Of the infrastructure code, only the
-[deployment roles](#deployment-roles) are written so far.
+The API, worker, evaluator and simulator are separate Lambda functions. Of the infrastructure code, the
+[deployment roles](#deployment-roles) and the storage (`infra/`: table, queues, archive bucket) are written, not applied.
 
 | Decision | Why | Price |
 | --- | --- | --- |
