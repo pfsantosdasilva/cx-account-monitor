@@ -1,11 +1,84 @@
 # cx-account-monitor
 
+[![CI](https://github.com/pfsantosdasilva/cx-account-monitor/actions/workflows/ci.yml/badge.svg)](https://github.com/pfsantosdasilva/cx-account-monitor/actions/workflows/ci.yml)
+
 Watches what each customer account is doing in real time — API calls, errors, response times, logins — and opens
 an incident before the customer has to complain. Incidents are announced on the CX platform's event bus
 (`incident.detected`), so the case pipeline opens a proactive support case.
 
 Service 2 of 5 of a customer-support (CX) platform. Go on AWS serverless (Lambda, API Gateway, SQS, DynamoDB,
-EventBridge), runs fully locally with Docker Compose. Work in progress.
+EventBridge), runs fully locally with Docker Compose. Work in progress: not deployed yet, so nothing here has been
+measured on AWS.
+
+[Design](#design) · [Behaviour under pressure](#behaviour-under-pressure) · [Cost](#cost) ·
+[Run locally](#run-locally) · [Load test](#load-test)
+
+## Design
+
+```mermaid
+flowchart LR
+  client[Customer systems] -->|POST /v1/events| api[API]
+  sim[Scheduled simulator] --> queue[(SQS queue)]
+  api --> queue
+  queue --> worker[Worker]
+  queue -.->|after 3 receives| dlq[(Dead-letter queue)]
+  worker --> table[(DynamoDB)]
+  worker --> archive[(S3 raw archive)]
+  evaluator[Evaluator, every minute] <--> table
+  evaluator -->|incident.detected| bus[EventBridge cx-bus]
+  bus --> cases[cx-case-pipeline]
+  browser[Dashboard] -->|read API| api
+  table --> api
+```
+
+The API, worker, evaluator and simulator are separate Lambda functions; the infrastructure code is still to come.
+
+| Decision | Why | Price |
+| --- | --- | --- |
+| A queue between the API and the metrics | A burst makes the queue longer instead of losing events. | Metrics lag behind during a burst. |
+| Dedupe marker and counters in one transaction | An event delivered twice is counted once, even after a crash. | About 9 write units per event, the largest cost. |
+| Minute buckets keyed by event time | Late and out-of-order events land in the right minute. | A late event does not reopen a window already judged. |
+| Latency histogram, not raw latencies | A minute has a constant size and buckets add up into any window. | p95 is a bucket's upper bound, not exact. |
+| Rules evaluated on a schedule, not per event | Silence produces no event, so something has to look for it. | Up to about a minute of delay, and reads that grow with the number of accounts. |
+| Outbox for `incident.detected` | An incident is never stored without its announcement, or the reverse. | Consumers must dedupe on `event_id`. |
+
+## Behaviour under pressure
+
+When events arrive faster than the worker can record them, the metrics get late, not wrong:
+
+| Situation | What happens |
+| --- | --- |
+| Traffic above the worker's capacity | The API keeps answering 202 and the queue grows. Events are recorded late, but in the minute they happened. |
+| The backlog lasts for days | A message waits up to 4 days (the SQS default retention, which the deployment must keep). Older messages are lost. |
+| Many events for one account at once | Workers conflict on the same counters. Each retries up to 4 times with backoff, then hands the message back to the queue. |
+| The table or archive is unavailable | Messages return to the queue. After 3 receives they move to the dead-letter queue, from which they can be sent again. |
+| The queue is unavailable | The API answers `503` with `Retry-After`. Sending the same `event_id`s again is safe. |
+| The backlog exceeds 15 minutes | Active accounts can look silent and get a false `inactivity` incident, resolved once the worker catches up. |
+| More accounts than one evaluator run can judge | The run stops after 40 s and the last accounts are not judged. |
+
+`make load` reproduces the backlog and the false silence; see the [load test](#load-test) for results.
+
+## Cost
+
+Target: at most US$ 1 a month. **This is an estimate, not a bill**: it uses AWS list prices for us-east-1 read in
+December 2026 (DynamoDB on demand: US$ 0.625 per million write units, US$ 0.125 per million read units) and the public
+demo's traffic, which is 4 simulated accounts and at most 3,000 events a day.
+
+| Item | Per 30 days | Estimate |
+| --- | --- | --- |
+| Recording events | 90,000 events × 9 write units | US$ 0.51 |
+| Evaluator | 43,200 runs × 9.5 read units | US$ 0.05 |
+| Dashboard, open all day, every day | 259,200 snapshots × 8.5 read units, per running API instance | US$ 0.28 |
+| Analytics at its daily cap | 15,000 queries × (2.5 read units + 1 write unit) | US$ 0.01 |
+| **Total** | | **US$ 0.85** |
+
+- **Not priced yet:** SQS requests (including idle polling), S3 requests, API Gateway, logs and storage. They will be
+  measured after the first deployment. Lambda should fit its free tier (1 million requests and 400,000 GB-seconds a
+  month).
+- **What bounds it:** `SIM_DAILY_CAP` and `ANALYTICS_DAILY_CAP` per UTC day, the ingest token, and a 10-second cache
+  for the dashboard. The cache is per instance, so the deployment must also cap the API's concurrency.
+- **What makes it grow:** events cost about US$ 5.60 per million in writes, and the evaluator adds about US$ 0.01 a
+  month per account.
 
 ## Run locally
 
@@ -113,8 +186,8 @@ A repeated slot (retry, duplicate schedule) has the same event ids, so the worke
 bounds what is sent on a UTC day, and a full schedule needs 2576. A run over the cap sends nothing. A failed publish
 keeps its reservation, so the cap holds even with retries.
 
-**Cost:** an event takes about 9 write units, so 3,000 a day is about 90,000 events a month, roughly US$ 0.50 (an
-estimate, not verified on AWS).
+**Cost:** an event takes about 9 write units, so 3,000 a day is about 90,000 events a month, roughly US$ 0.50
+(see [Cost](#cost)).
 
 ## How events are processed
 
@@ -122,15 +195,15 @@ The API puts one message per event on the queue. In another terminal, with `make
 consumes it and `make metrics ARGS="-account acct-demo-001"` prints what was stored.
 
 For each event the worker writes, in one DynamoDB transaction, a dedupe marker (`event_id`, kept 12 days: longer
-than the 7 days in which an event is accepted plus the 4 days a message can wait in the queue), the account's bucket for the minute of `occurred_at` (totals,
-errors, latency histogram, kept 48 h after that minute), the account's totals for the UTC day of `occurred_at`
-and the account's event count. Then it archives the raw events of the batch.
+than the 7 days in which an event is accepted plus the 4 days a message can wait in the queue), the account's bucket
+for the minute of `occurred_at` (totals, errors, latency histogram, kept 48 h after that minute), the account's totals
+for the UTC day of `occurred_at` and the account's event count. Then it archives the raw events of the batch.
 
 - **Duplicates** (resent requests, redelivered messages) find the marker, so the whole transaction is refused and
   nothing is counted twice.
 - **Out-of-order** events go to the minute in which they happened, not the minute they arrived, and the account's
   last-seen time only moves forward.
-- **Backlogs** lose nothing: the age limit of an event is checked against the time it was queued, not the time the
+- **Backlogs** do not make events too old: the age limit of an event is checked against the time it was queued, not the time the
   worker gets to it.
 - **Failures** are retried per message: only the failed ones of a batch return to the queue, and after 3 receives
   they move to the dead-letter queue. Messages that can never be valid are logged and dropped.
@@ -146,7 +219,7 @@ matter, and no latency is stored per event.
 
 An account that goes silent writes nothing, so it cannot be noticed from new data. Each account's summary item is
 in a sparse, keys-only index (`gsi1`), written once when the account is first seen; `make metrics ARGS="-accounts"`
-lists it. An account drops out when its summary expires, 8 days after its last event.
+lists it. An account drops out when its summary expires, 12 days after its last event.
 
 ## Raw archive and analytics
 
@@ -321,7 +394,8 @@ Results of one run on a 2-core laptop with 3.7 GB of RAM, with DynamoDB Local an
 | One evaluator run | 321 accounts in 1.9 s (6.0 ms per account, including process start) |
 
 **These are local numbers. They say nothing about the throughput or latency of the service on AWS**, where nothing
-has been measured.
+has been measured. On AWS, the roughly 3,500 events of a run would cost about US$ 0.02 in DynamoDB writes (an estimate
+from list prices).
 
 - **A backlog can raise false alarms.** Phase 3 shows the [limitation of the evaluator](#incidents): last-seen moves
   only when the worker processes an event, so an account whose new events are still queued looks silent. The incident
