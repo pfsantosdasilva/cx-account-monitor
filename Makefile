@@ -4,7 +4,14 @@ VERSION_PKG := github.com/pfsantosdasilva/cx-account-monitor/internal/version.Ve
 GOBIN := $(shell go env GOPATH)/bin
 export PATH := $(PATH):$(GOBIN)
 
-.PHONY: help fmt fmt-fix lint test test-integration build vuln dev worker evaluator sim-schedule metrics emit-telemetry simulate e2e load down clean
+# Needs an AWS login (AWS_PROFILE). Applied by the owner from a laptop, never by CI.
+AWS_REGION ?= us-east-1
+TFB := terraform -chdir=infra/bootstrap
+TF_ROOTS := infra/bootstrap infra
+# One download of the providers for both roots.
+export TF_PLUGIN_CACHE_DIR ?= $(HOME)/.terraform.d/plugin-cache
+
+.PHONY: help fmt fmt-fix lint test test-integration build vuln dev worker evaluator sim-schedule metrics emit-telemetry simulate e2e load down clean tf-fmt tf-validate tf-test bootstrap-init bootstrap-plan bootstrap-apply
 
 help: ## Show targets
 	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "%-16s %s\n", $$1, $$2}'
@@ -80,3 +87,33 @@ vuln: ## Known-vulnerability scan
 
 clean: ## Remove build output
 	rm -rf dist coverage.out
+
+$(TF_PLUGIN_CACHE_DIR):
+	mkdir -p $@
+
+tf-fmt: | $(TF_PLUGIN_CACHE_DIR) ## terraform fmt -check on infra/
+	terraform fmt -check -recursive infra
+
+# One root at a time: the provider cache does not support concurrent inits.
+tf-validate: | $(TF_PLUGIN_CACHE_DIR) ## Validate the Terraform code (no AWS access)
+	for root in $(TF_ROOTS); do \
+		terraform -chdir=$$root init -backend=false -input=false && terraform -chdir=$$root validate || exit 1; \
+	done
+
+tf-test: $(TF_ROOTS:%=tf-test/%) ## Test the Terraform code offline (no AWS access; -j2 runs both roots at once)
+
+tf-test/%: tf-validate
+	terraform -chdir=$* test
+
+bootstrap-init: | $(TF_PLUGIN_CACHE_DIR) ## terraform init of infra/bootstrap with the account's state bucket
+	@account="$$(aws sts get-caller-identity --query Account --output text)" || exit 1; \
+	$(TFB) init -input=false -backend-config=bucket="paulofsantos-tfstate-$$account" -backend-config=region=$(AWS_REGION)
+
+bootstrap-plan: bootstrap-init ## Plan the GitHub Actions roles (read-only)
+	@mkdir -p dist
+	$(TFB) plan -input=false -out=../../dist/bootstrap.plan
+
+bootstrap-apply: ## Apply the saved bootstrap plan (interactive, owner only, never in CI)
+	@test -f dist/bootstrap.plan || { echo "run make bootstrap-plan first"; exit 1; }
+	@read -p "Apply dist/bootstrap.plan to the AWS account? [y/N] " a; [ "$$a" = y ] || { echo aborted; exit 1; }
+	$(TFB) apply -input=false ../../dist/bootstrap.plan
